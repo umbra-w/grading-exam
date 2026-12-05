@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>仿真网阅平台 · 单题批改</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; background: #f4f6fa; color: #1f2937; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: #fff; border-bottom: 1px solid #e5e7eb; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #4338ca; }
+  .faults { margin-left: auto; font-size: 12px; color: #b45309; }
+  main { display: grid; grid-template-columns: 1fr 300px; gap: 16px; padding: 16px 20px; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 16px; }
+  .student { display: flex; gap: 24px; font-size: 13px; color: #374151; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+  th { color: #6b7280; font-weight: 500; }
+  input.score { width: 88px; padding: 5px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; text-align: center; }
+  input.score:focus { outline: 2px solid #6366f1; border-color: #6366f1; }
+  .answer { color: #6b7280; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .actions { display: flex; gap: 10px; margin-top: 16px; }
+  button { padding: 8px 14px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; font-size: 13px; }
+  button.primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+  #status { font-size: 12px; color: #6b7280; margin-top: 10px; min-height: 18px; }
+  #log { font: 12px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; max-height: 320px; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>仿真网阅平台 · 高二数学小测</h1>
+  <span class="badge" id="paperTag">第 1 / 6 份</span>
+  <span class="faults" id="faultTag"></span>
+</header>
+
+<main>
+  <section class="card">
+    <div class="student">
+      <span>姓名：<b id="studentName">—</b></span>
+      <span>考号：<b id="studentNo">—</b></span>
+      <span>满分：<b id="fullTotal">—</b></span>
+    </div>
+    <table>
+      <thead><tr><th style="width:64px">题号</th><th style="width:110px">满分</th><th>作答</th><th style="width:120px">评分</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="actions">
+      <button id="prev">上一份</button>
+      <button id="next">下一份</button>
+      <button id="submit" class="primary">提交本份</button>
+      <button id="reset">重置平台</button>
+    </div>
+    <div id="status"></div>
+  </section>
+
+  <aside class="card">
+    <div style="font-size:13px;font-weight:600;margin-bottom:8px">平台事件</div>
+    <div id="log"></div>
+  </aside>
+</main>
+
+<script>
+/**
+ * 仿真网阅平台。
+ *
+ * 刻意复刻真实平台的三个"坑"，因为自动填分的正确性全靠它们定义：
+ *  1. **受控输入**：只认 trusted input 事件。直接 el.value = x（或合成事件
+ *     未被框架接受）会在失焦时被回滚 —— 这就是"填了没反应"。
+ *  2. **失焦即保存**：多数平台点别处就把当前值存进草稿，不需要点提交。
+ *  3. **翻页换卷**：分数框被整体重渲染，之前拾取的坐标/元素引用全部失效。
+ *
+ * 故障可通过 URL 参数打开：?fault=swallow,readonly,goto,submit-hang
+ */
+const FAULTS = new Set((new URLSearchParams(location.search).get('fault') || '')
+  .split(',').map((s) => s.trim()).filter(Boolean));
+
+const STUDENTS = [
+  { name: '张伟', no: '20260001' },
+  { name: '王芳', no: '20260002' },
+  { name: '李娜', no: '20260003' },
+  { name: '刘洋', no: '20260004' },
+  { name: '陈静', no: '20260005' },
+  { name: '杨帆', no: '20260006' },
+];
+
+const QUESTIONS = [
+  { id: 'q1', full: 5, answer: 'A' }, { id: 'q2', full: 5, answer: 'C' },
+  { id: 'q3', full: 5, answer: 'B' }, { id: 'q4', full: 5, answer: 'D' },
+  { id: 'q5', full: 5, answer: 'A' }, { id: 'q6', full: 5, answer: 'C' },
+  { id: 'q7', full: 5, answer: 'B' }, { id: 'q8', full: 5, answer: 'D' },
+  { id: 'q9', full: 5, answer: '3.5' }, { id: 'q10', full: 5, answer: '42' },
+  { id: 'q11', full: 15, answer: '定义域；求导；单调区间' },
+  { id: 'q12', full: 15, answer: '设元；列方程；求解；验证' },
+];
+
+const state = { index: 0, values: {}, submissions: [], committedDom: {} };
+
+const els = {
+  rows: document.getElementById('rows'),
+  studentName: document.getElementById('studentName'),
+  studentNo: document.getElementById('studentNo'),
+  fullTotal: document.getElementById('fullTotal'),
+  paperTag: document.getElementById('paperTag'),
+  status: document.getElementById('status'),
+  log: document.getElementById('log'),
+  faultTag: document.getElementById('faultTag'),
+};
+
+function log(msg) {
+  const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  els.log.textContent = `[${t}] ${msg}\n` + els.log.textContent;
+}
+
+function render() {
+  const s = STUDENTS[state.index];
+  els.studentName.textContent = s.name;
+  els.studentNo.textContent = s.no;
+  els.fullTotal.textContent = QUESTIONS.reduce((a, q) => a + q.full, 0);
+  els.paperTag.textContent = `第 ${state.index + 1} / ${STUDENTS.length} 份`;
+  els.faultTag.textContent = FAULTS.size ? `故障模式：${[...FAULTS].join(', ')}` : '';
+
+  els.rows.innerHTML = '';
+  for (const q of QUESTIONS) {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td');
+    td1.textContent = q.id.toUpperCase();
+    const td2 = document.createElement('td');
+    td2.textContent = `${q.full} 分`;
+    const td3 = document.createElement('td');
+    td3.className = 'answer';
+    td3.textContent = q.answer;
+    const td4 = document.createElement('td');
+    const input = document.createElement('input');
+    input.className = 'score';
+    input.type = 'text';
+    input.inputMode = 'decimal';
+    // 每份卷的 id 都不同：真实平台的 id 常带随机串，写死 id 的脚本会失效
+    input.id = `score-${s.no}-${q.id}`;
+    input.dataset.qid = q.id;
+    input.value = state.committedDom[q.id] ?? '';
+    if (FAULTS.has('readonly')) input.readOnly = true;
+
+    let frameworkValue = input.value;
+    input.addEventListener('input', (e) => {
+      if (!e.isTrusted) {
+        log(`丢弃非可信 input 事件（${q.id}）—— 合成事件平台不认`);
+        return;
+      }
+      frameworkValue = input.value;
+      state.values[q.id] = frameworkValue;
+      log(`输入 ${q.id} = "${frameworkValue}"（框架已接受）`);
+    });
+    input.addEventListener('blur', () => {
+      if (FAULTS.has('swallow')) {
+        // 最阴险的一种：界面看着有值，框架里是空的
+        input.value = state.values[q.id] ?? '';
+        log(`失焦回滚 ${q.id} → "${input.value}"（框架值未被更新）`);
+        return;
+      }
+      if (input.value !== frameworkValue) {
+        input.value = frameworkValue;
+        log(`失焦回滚 ${q.id} → "${frameworkValue}"（值未经受信任事件）`);
+      } else {
+        state.values[q.id] = frameworkValue;
+        log(`失焦保存 ${q.id} = "${frameworkValue}"`);
+      }
+      state.committedDom[q.id] = input.value;
+    });
+
+    td4.appendChild(input);
+    tr.append(td1, td2, td3, td4);
+    els.rows.appendChild(tr);
+  }
+}
+
+function setStatus(msg) { els.status.textContent = msg; }
+
+document.getElementById('prev').addEventListener('click', () => {
+  if (state.index > 0) { state.index--; state.values = {}; state.committedDom = {}; render(); setStatus('已翻到上一份'); }
+});
+document.getElementById('next').addEventListener('click', () => {
+  if (FAULTS.has('goto')) { setStatus('故障：翻页卡住（模拟平台无响应）'); return; }
+  if (state.index < STUDENTS.length - 1) {
+    state.index++;
+    state.values = {};
+    state.committedDom = {};
+    render();
+    setStatus('已翻到下一份——注意：分数框被整体重建，旧元素引用已失效');
+  } else {
+    setStatus('已经是最后一份');
+  }
+});
+document.getElementById('submit').addEventListener('click', () => {
+  if (FAULTS.has('submit-hang')) { setStatus('故障：提交无响应（不返回、不报错）'); return; }
+  const s = STUDENTS[state.index];
+  const scores = QUESTIONS.map((q) => state.values[q.id] ?? '');
+  state.submissions.push({ studentNo: s.no, name: s.name, scores, at: new Date().toISOString() });
+  localStorage.setItem('sim-submissions', JSON.stringify(state.submissions));
+  log(`提交 ${s.name}(${s.no})：${scores.map((v) => v || '空').join(' / ')}`);
+  setStatus(`已提交 ${s.name}。平台侧共 ${state.submissions.length} 条记录。`);
+});
+document.getElementById('reset').addEventListener('click', () => {
+  state.index = 0; state.values = {}; state.committedDom = {}; state.submissions = [];
+  localStorage.removeItem('sim-submissions');
+  render(); setStatus('平台已重置');
+});
+
+// 给 CDP / 自动化脚本用的探针接口（真实平台没有，但便于断言"到底提交了什么"）
+window.__MOCK__ = {
+  faults: [...FAULTS],
+  students: STUDENTS,
+  questions: QUESTIONS,
+  get state() { return { index: state.index, values: { ...state.values }, submissions: [...state.submissions] }; },
+  submittedCount: () => state.submissions.length,
+  /** 平台自己认为的"已保存值"，用来和工具的回读做对账 */
+  saved: () => ({ ...state.values }),
+  reset: () => document.getElementById('reset').click(),
+  goto: (i) => { state.index = i; state.values = {}; state.committedDom = {}; render(); },
+};
+
+try {
+  const prev = JSON.parse(localStorage.getItem('sim-submissions') || '[]');
+  if (Array.isArray(prev)) state.submissions = prev;
+} catch { /* 忽略损坏的历史记录：仿真环境不该因为它起不来 */ }
+
+render();
+log(`平台就绪：${STUDENTS.length} 份答卷 × ${QUESTIONS.length} 题${FAULTS.size ? `，故障=${[...FAULTS].join(',')}` : ''}`);
+</script>
+</body>
+</html>

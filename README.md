@@ -69,8 +69,12 @@ pnpm dist
 # 严格类型检查 (Node 主进程与 Web 渲染进程双端检查)
 pnpm typecheck
 
-# 单元测试 (全套 879 项单测覆盖，涵盖 34 套件)
+# 单元测试 (全套 914 项单测覆盖，涵盖 39 套件)
 pnpm test
+
+# 仿真测试台：无真机 / 无真实账号 / 无 API Key 也能跑的通路验证
+pnpm sim:test          # 5 个场景（产物 / OMR / 整卷 / 填分 / 复核）
+pnpm sim:scans         # 重生成 sim/artifacts 下的扫描件与真值表
 
 # 全量工程守护套件 (类型 + 测试 + IPC 对账 + 目录树 + 数据集校验 + 评测自测)
 pnpm verify:all

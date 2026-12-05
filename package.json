@@ -17,6 +17,8 @@
     "icon": "pwsh -NoProfile -File scripts/make_icon.ps1 && pwsh -NoProfile -File scripts/check_icon.ps1",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
+    "sim:test": "vitest run tests/sim",
+    "sim:scans": "vitest run tests/sim/sim-artifacts.test.ts",
     "test:watch": "vitest",
     "smoke": "electron --no-sandbox scripts/smoke-main.cjs",
     "dist": "npm run icon && npm run build && electron-builder --win --x64",
