@@ -1,0 +1,36 @@
+<!--
+  七天网络批改页夹具（重建，不是真实抓取）
+
+  依据：
+   - `reviewer.js` 第 950 行：`$("#paperImage").html("<span class='reviewimg'><img src='…'>")`
+   - `reviewer.js` 第 1354/1430 行：`#dutailBot` 内的 `input#tbsN` 与 `input#subfen`
+   - 2026-12-06 在本人账号上实测的 URL 形态与 OSS 图片地址
+
+  为什么是重建：真实批改页需要一份待阅答卷，而该任务已 431/431 完成，
+  不能为了取结构凭空造卷或改已阅数据。这里只保留被适配包读取的那几个节点，
+  属性值与真实页面一致（含 OSS 签名参数与 onkeydown 满分）。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>阅卷</title></head>
+<body>
+  <div id="paperImage" class="imgBox">
+    <span class="reviewimg">
+      <img src="https://yjimage.oss-cn-hangzhou.aliyuncs.com/4311004/71bb0d4f-cb4f-46f4-8611-d925e6ee7bde.jpg?x-oss-process=image/auto-orient,0/crop,x_1205,y_383,w_909,h_368&amp;OSSAccessKeyId=LTAI4FdhXhqQ6m8faRA437jE&amp;Expires=1796492826&amp;Signature=abc123"
+           width="909" height="368">
+    </span>
+  </div>
+
+  <div id="dutailBot">
+    <div class="timuArea">
+      <table>
+        <tr><td><p>第20题</p></td><td><input id="tbs1" class="fr redzi" type="text" value=""
+              onkeyup="validateInput(event,this)" onkeydown="inputByKey(event,0,1,10)"></td></tr>
+      </table>
+    </div>
+    <div class="submitScore">
+      <input class="subfen" id="subfen" type="button" onclick="yjsubmit()" value="提交分数">
+    </div>
+  </div>
+</body>
+</html>
