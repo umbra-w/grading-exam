@@ -55,11 +55,14 @@ function New-IconBitmap([int]$size) {
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap   = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-    $g.DrawLines($pen, @(
+    # PS 7 会把 @(PointF, ...) 推断成 Object[]，DrawLines 重载匹配失败
+    # （PowerShell 5.1 下能跑，所以此前没暴露）。显式声明数组类型。
+    $checkPoints = [System.Drawing.PointF[]]@(
         (New-Object System.Drawing.PointF(($s * 0.28), ($s * 0.53))),
         (New-Object System.Drawing.PointF(($s * 0.44), ($s * 0.69))),
         (New-Object System.Drawing.PointF(($s * 0.73), ($s * 0.33)))
-    ))
+    )
+    $g.DrawLines($pen, $checkPoints)
 
     # ── 樱花粉小点（点缀，面积刻意很小）
     # 半径 0.04 而不是 0.085：0.085 实测占 2.21%，而界面本身的樱花粉只占
