@@ -450,3 +450,28 @@ describe('throttledDelay —— 抖动降低被风控概率', () => {
     }
   });
 });
+
+describe('提交状态：unknown 永不重试（Q8 接入）', () => {
+  it('★ 点击后结果不明 → unknown，拒绝再次提交', () => {
+    const s = nextSubmitState(nextSubmitState('idle', 'start'), 'unknown');
+    expect(s).toBe('unknown');
+    expect(canSubmit('unknown', 'P1', new Set())).toBe(false);
+  });
+
+  it('★ unknown 状态对 start/reset/ok 全部保持不动（只能人工放行）', () => {
+    for (const evt of ['start', 'reset', 'ok', 'fail'] as const) {
+      expect(nextSubmitState('unknown', evt)).toBe('unknown');
+    }
+  });
+
+  it('点击前失败仍是 failed，允许重试（没发出去，重试安全）', () => {
+    const failed = nextSubmitState(nextSubmitState('idle', 'start'), 'fail');
+    expect(failed).toBe('failed');
+    expect(canSubmit('failed', 'P1', new Set())).toBe(true);
+    expect(nextSubmitState('failed', 'start')).toBe('inFlight');
+  });
+
+  it('已提交过的卷即使状态回 idle 也不许再提交（幂等集合）', () => {
+    expect(canSubmit('idle', 'P1', new Set(['P1']))).toBe(false);
+  });
+});

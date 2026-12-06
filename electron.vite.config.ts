@@ -4,10 +4,25 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [
+      // ★ electron-store 12 是 ESM-only。externalize 之后 CJS 产物里会变成
+      //   require("electron-store").default —— 在 require(ESM) 的互操作下拿到的
+      //   不是构造器，实机报「electron_store.default is not a constructor」，
+      //   主进程在 whenReady 之后立刻抛错。把它打进 bundle 交给 rollup 处理互操作。
+      externalizeDepsPlugin({ exclude: ['electron-store'] }),
+    ],
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/main/main.ts') },
+        output: {
+          // ★ 必须与 preload 同样处理：package.json 是 "type": "module"，
+          //   名为 .js 的产物会被 Node 按 ESM 解析，而 Electron 的 electron 模块
+          //   在 ESM 下不提供具名导出 —— 启动即报
+          //   「does not provide an export named 'BrowserWindow'」。
+          //   实测这不是崩溃码，而是模块格式错误：窗口根本没机会创建。
+          format: 'cjs',
+          entryFileNames: '[name].cjs',
+        },
       },
     },
     resolve: {

@@ -324,3 +324,21 @@ arbitration_reason = "A 未给单位分，B 给分，经仲裁单位缺失扣 0.
 
 **建议的下一步**：先花 10 分钟把 C1/C2/C3 拍掉（B1 立即消失），然后并行启动 B2 的协调，同时我做 fixtures 与 Phase 1。
 这样三条线同时推进，谁都不用等谁。
+
+### B3.1 · 2026-12-06 解除：真因是环境变量 + 产物格式，不是 Chromium 崩溃
+
+本机 Electron 已实际启动成功并截图（窗口创建 → 页面加载 → ready-to-show 全部通过）。
+此前记录的 `0xC0000005` 与"9 组 Chromium 参数无效"是**另一时期**的现象，本轮复现的是
+三条可定位的独立原因：
+
+| # | 原因 | 症状 | 处置 |
+|---|---|---|---|
+| 1 | 环境变量 `ELECTRON_RUN_AS_NODE=1` | electron.exe 以纯 Node 运行，`require('electron')` 拿到 npm 包的路径字符串，`app` 为 undefined，启动即 `requestSingleInstanceLock` 崩溃 | 启动前清掉该变量；**普通终端/双击 exe 不受影响**，这是本机 agent 会话环境特有的 |
+| 2 | 主进程产物是 ESM | `"type": "module"` 让 `out/main/index.js` 被按 ESM 解析，`import { BrowserWindow } from 'electron'` 报「does not provide an export named」 | `electron.vite.config.ts` 的 main 输出改 `format: 'cjs'` + `entryFileNames: '[name].cjs'`，`package.json` 的 main 指向 `.cjs` |
+| 3 | electron-store 12 是 ESM-only 且被 externalize | CJS 产物里 `require("electron-store").default` 不是构造器，whenReady 后立刻抛错 | `externalizeDepsPlugin({ exclude: ['electron-store'] })`，把它打进 bundle 交给 rollup 处理互操作 |
+
+验证证据（2026-12-06）：`startup-diag4.log` 完整记录到 ready-to-show；CDP 截图
+`work_dir/grading-exam-hardening/ui-shot.png` 显示主界面正常渲染（侧边栏 + 浏览器阅卷面板 + 状态栏）。
+
+**对"未验证"项的影响**：渲染层视觉/交互、CDP 拾取、`scripts/smoke-main.cjs`
+现在**可以真机验证**了。仍需人工推进的只剩真实阅卷平台账号与教师标注数据。

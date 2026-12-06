@@ -304,7 +304,15 @@ export function classifyError(raw: string): ClassifiedError {
 
 /* --------------------------------------------------- 幂等提交状态机 */
 
-export type SubmitState = 'idle' | 'inFlight' | 'submitted' | 'failed';
+/**
+ * 提交状态。
+ *
+ * ★ `unknown` 与 `failed` 必须分开（这是仿真 S3 的核心事故）：
+ *   - `failed`：**点击还没发出**就被拦下（按钮禁用、回读不符、卷面已换）→ 重试安全
+ *   - `unknown`：**点击已经发出**但没确认换卷（超时、异常、页面没跳）→ 重试 = 二次提交
+ * 混成一个状态时，一次超时重试就会把同一份卷交两遍，而界面上看起来"重试成功"。
+ */
+export type SubmitState = 'idle' | 'inFlight' | 'submitted' | 'failed' | 'unknown';
 
 /**
  * 判断是否允许提交。
@@ -314,24 +322,35 @@ export type SubmitState = 'idle' | 'inFlight' | 'submitted' | 'failed';
 export function canSubmit(state: SubmitState, submissionId: string, submittedIds: ReadonlySet<string>): boolean {
   if (state === 'inFlight') return false;
   if (state === 'submitted') return false;
+  // ★ 结果不明一律不允许再提交：必须人工确认平台状态后由外部放行
+  if (state === 'unknown') return false;
   if (submittedIds.has(submissionId)) return false; // 幂等：本份已提交过
   return true;
 }
 
 /** 状态迁移（只允许合法迁移，非法迁移原样返回旧状态） */
-export function nextSubmitState(current: SubmitState, event: 'start' | 'ok' | 'fail' | 'reset'): SubmitState {
+export function nextSubmitState(
+  current: SubmitState,
+  event: 'start' | 'ok' | 'fail' | 'unknown' | 'reset',
+): SubmitState {
   switch (current) {
     case 'idle':
       return event === 'start' ? 'inFlight' : 'idle';
     case 'inFlight':
       if (event === 'ok') return 'submitted';
+      // 点击前被拦：没发出去，可以重试
       if (event === 'fail') return 'failed';
+      // 点击后没确认换卷：结果不明，永久锁死（不接受 start/reset）
+      if (event === 'unknown') return 'unknown';
       return 'inFlight';
     case 'submitted':
       return event === 'reset' ? 'idle' : 'submitted';
     case 'failed':
       if (event === 'start') return 'inFlight';
       return event === 'reset' ? 'idle' : 'failed';
+    case 'unknown':
+      // ★ 只有外部人工放行才允许离开这个状态；这里对所有事件保持不动
+      return 'unknown';
     default:
       return current;
   }

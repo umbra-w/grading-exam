@@ -6,7 +6,7 @@
   "type": "module",
   "license": "MIT",
   "author": "Grading_exam contributors",
-  "main": "./out/main/index.js",
+  "main": "./out/main/index.cjs",
   "engines": {
     "node": ">=20.19.0"
   },
