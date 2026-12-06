@@ -8,6 +8,10 @@
 #   此处仅对已确认来源可信的包豁免。
 allowBuilds:
   electron-winstaller: true
+  # onnxruntime-node 是可选能力（本机判别式 OCR）。它的 postinstall 会下载
+  # 100MB+ 预编译二进制，而当前是用 npm pack 手动放置的（npm install 会被
+  # 依赖树里的 patch: 协议卡住）。这里关掉自动构建，避免新机器/CI 被大文件拖住。
+  onnxruntime-node: false
 
 minimumReleaseAgeExclude:
   - zustand@5.0.16
