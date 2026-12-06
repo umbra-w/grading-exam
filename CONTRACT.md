@@ -1,4 +1,4 @@
-# CONTRACT — 契约冻结清单 v1
+# CONTRACT — 契约冻结清单 v1.1
 
 > 冻结日期：2026-10-23
 > 裁定依据：[BLOCKERS.md](BLOCKERS.md) 第二部分的推荐组合
@@ -153,7 +153,7 @@ score_arbitrated, arbitration_reason, notes, status
 | 哈希登记 | `python scripts/freeze.py --contract` 计算本文件 SHA256，写入 `freeze_manifest.json` |
 | 自动校验 | `python scripts/validate_dataset.py <csv>` 按本契约全量校验 |
 | 回归基线 | `tests/` 中校验器的单测用例固化本契约 |
-| 版本号 | 本文件为 `contract_v1`；任何修改须升版本并重登记哈希 |
+| 版本号 | 本文件为 `contract_v1.1`；任何修改须升版本并重登记哈希 |
 
 **效力声明**：E3 实测启动前必须确认 CSV 通过本契约校验；
 契约变更后，此前所有实测结果标记为"作废"，不得与新结果合并统计。
@@ -168,11 +168,12 @@ score_arbitrated, arbitration_reason, notes, status
 |---|---|---|
 | 2026-10-23 | 首次冻结 `contract_v1`（C1/C2/C3 裁定） | — |
 | 2026-10-23 | **新增 `status` 可选列**（§3.4） | **否** |
+| 2026-12-06 | 重新登记冻结哈希（release 前置审核发现：10-27 初始化提交改动过本文件，清单未同步） | 否 |
 
 **为什么不影响实验结果**：本次修订发生在 E3 实测**开始之前**（评测轨尚未进入 E3），
 因此不存在"用旧契约跑出的结果"可作废。同时该列是**纯增量**——
 既未改动任何枚举值、必填性与仲裁规则，也未改变既有列的含义，
-故不升版本、原哈希失效范围仅限于本文件自身。
+本次补升版本至 `contract_v1.1` 并重新登记哈希：清单与文件必须一致，否则 `freeze:verify` 会一直红，久而久之被跳过（AGENTS §7.3）。
 
 **修订触发原因**：`scripts/migrate_dataset.py` 在执行 §5 修订时发现原 CSV
 存在表头缺失列（`待标注` 位于表头之外），属数据文件缺陷而非契约缺陷。

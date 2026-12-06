@@ -4,9 +4,9 @@
   "contract": {
     "kind": "file",
     "path": "CONTRACT.md",
-    "sha256": "c793527e86d3a9aea9a76c131c9ffcfeca368e6ef52304304493856657e385bf",
-    "bytes": 7269,
-    "frozen_at": "2026-10-23T11:53:42+08:00",
+    "sha256": "beb8c99e1a25507ef29c510fd5f435f6e388bd2bafeae40808adb918f9adbf90",
+    "bytes": 7696,
+    "frozen_at": "2026-12-06T17:22:35+08:00",
     "version": "contract_v1",
     "decisions": {
       "C1": "采纳契约枚举 选择/判断/填空/简答/计算/论述",
@@ -17,5 +17,5 @@
   "rubric": null,
   "prompt": null,
   "notes": [],
-  "updated": "2026-10-23T11:53:42+08:00"
+  "updated": "2026-12-06T17:22:35+08:00"
 }

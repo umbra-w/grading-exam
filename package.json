@@ -1,6 +1,6 @@
 {
   "name": "grading-exam",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Grading_exam · 桌面端 AI 智能阅卷助手与答题卡批改系统",
   "private": true,
   "type": "module",
