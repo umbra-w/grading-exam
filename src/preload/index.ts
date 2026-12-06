@@ -181,6 +181,8 @@ const api = {
   captureQuestion: () => invoke('page:captureQuestion'),
   /** 检查页面结构是否改版；changed=true 时应**暂停并请人确认**，不要硬闯 */
   checkDrift: () => invoke('page:checkDrift'),
+  /** 只读探测当前页面：命中哪个平台、几个评分框、有无阻塞问题 */
+  pageRead: (adapterId: string) => invoke('page:read', adapterId),
 
   /* 通用逃生口：上面没包的方法仍可用，通道名由契约约束 */
   invoke,

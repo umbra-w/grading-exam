@@ -311,6 +311,8 @@ window.gradingExam = {
    * 注意：预览**不模拟 evt:progress 推送**，所以"运行中 N 份"
    * 在预览里会停在 0 份——这是刻意留白，不假装预览能演示进度。
    */
+  /* 页面探测：预览里返回"未打开浏览器"的确定性结果，不假装能读真实页面 */
+  pageRead: async () => ({ ok: false, error: '预览环境没有真实阅卷窗口' }),
   autoStart: async () => ({ ok: true }),
   autoStop: async () => ({ ok: true }),
   autoConfirm: async () => ({ ok: true }),

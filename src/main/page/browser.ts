@@ -12,6 +12,7 @@
  *   嵌入式会在我们的渲染层里跑目标平台脚本，带来样式污染与相互干扰；
  *   独立窗口更接近人工操作路径，也便于自由缩放查看被遮挡内容（SPEC F1.1）。
  */
+import { buildProbeScript, selectorsOf } from './dom-probe';
 import { BrowserWindow, session, type Session } from 'electron';
 import type { BrowserKernel, PickKind, PickResult } from '../../shared/types';
 import {
@@ -504,6 +505,30 @@ export class PlatformBrowser {
   }
 
   /** 检查页面是否改版；返回非 null 表示应暂停自动运行 */
+
+  /**
+   * 页面探测：把适配包的选择器注入页面执行，回传精简 JSON。
+   *
+   * ⚠ 未验证：依赖真实 BrowserWindow + 页面上下文；本机只有 Electron 能起来之后才可测。
+   * 只读——脚本里没有 click/focus/value 赋值，匹配不到元素就返回空数组。
+   */
+  async readDomProbe(adapterId: string): Promise<{ ok: boolean; raw?: string; error?: string }> {
+    if (!this.isOpen() || !this.cdp) return { ok: false, error: '浏览器未打开' };
+    const sel = selectorsOf(adapterId);
+    if (!sel) return { ok: false, error: `没有为 ${adapterId} 登记探测选择器` };
+    try {
+      const root = await this.cdp.getFrameTree();
+      const res = (await this.cdp.evaluateInFrame(root.frame.id, buildProbeScript(sel))) as
+        | { value?: string }
+        | null;
+      const value = res?.value;
+      if (typeof value !== 'string') return { ok: false, error: '页面没有返回探测结果' };
+      return { ok: true, raw: value };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
   async checkDrift(): Promise<ReturnType<typeof detectDrift> | null> {
     if (!this.isOpen()) return null;
     const profile: PickProfile = {

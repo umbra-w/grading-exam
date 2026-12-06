@@ -54,6 +54,7 @@ import {
   clearRecovery,
 } from './io/recovery';
 import { PlatformBrowser } from './page/browser';
+import { parseProbeResult } from './page/dom-probe';
   import { AutoRunner } from './page/auto-runner';
 import { parseFile, toIpcResult } from './io/parse';
 import { exportExcel, exportMarkdown, statsWarnings } from './io/export';
@@ -859,6 +860,20 @@ function registerBrowserHandlers(): void {
     return res.ok
       ? { ok: true, base64: res.base64 ?? '' }
       : { ok: false, error: res.error ?? '截图失败' };
+  });
+
+  // 页面探测：只读，把适配包选择器注入页面，回传「平台/评分框/问题」
+  ipcMain.handle('page:read', async (_e, adapterId: string) => {
+    const probe = await platform.readDomProbe(adapterId);
+    if (!probe.ok) return { ok: false, error: probe.error ?? '页面探测失败' };
+    const parsed = parseProbeResult(probe.raw ?? '');
+    return {
+      ok: true,
+      detected: parsed.detected,
+      units: parsed.units,
+      problems: parsed.problems,
+      pageUrl: parsed.pageUrl,
+    };
   });
 
   // 手动触发结构漂移检测（自动运行前会调用）

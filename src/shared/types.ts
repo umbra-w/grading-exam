@@ -761,6 +761,18 @@ export interface IPC {
   'page:captureQuestion': () => { ok: boolean; base64?: string; error?: string };
   /** 检查页面结构是否改版（自动运行前调用） */
   'page:checkDrift': () => { changed: boolean; details?: string[]; action?: string };
+  /**
+   * 页面探测：把适配包的选择器注入页面执行，回传精简结构。
+   * 只读（不点、不填），供界面显示「当前识别到哪个平台、几个评分框」。
+   */
+  'page:read': (adapterId: string) => {
+    ok: boolean;
+    error?: string;
+    detected?: boolean;
+    units?: Array<{ id: string; label: string; maxScore: number | null }>;
+    problems?: string[];
+    pageUrl?: string;
+  };
   'auto:start': (cfg: AutoGradeConfig) => { ok: boolean; error?: string };
   'auto:stop': () => { ok: boolean };
   'auto:confirm': () => { ok: boolean };
