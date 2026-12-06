@@ -35,9 +35,11 @@ function urlOf(path: string): URL {
 }
 
 describe('注册与命中', () => {
-  it('批改页/回评页命中，新版 yj5 与其他域名不命中', () => {
+  it('批改页命中；回评页交给 qitian-review（两页 DOM 不同）；新版 yj5 与其他域名不命中', () => {
     expect(qitianAdapter.matches(urlOf('/Review?th=20&km=%E7%94%9F%E7%89%A9&yjType=yj'))).toBe(true);
-    expect(qitianAdapter.matches(urlOf('/record?th=20&km=x'))).toBe(true);
+    // /record 由 qitian-review 负责：批改页选择器读不到回评页元素（真机已确认）
+    expect(qitianAdapter.matches(urlOf('/record?th=20&km=x'))).toBe(false);
+    expect(resolveAdapter(urlOf('/record?th=20&km=x'))?.id).toBe('qitian-review');
     expect(qitianAdapter.matches(new URL('https://yj5.7net.cc/#/MarkIng?id=1'))).toBe(false);
     expect(qitianAdapter.matches(new URL('https://www.haofenshu.com/minions/x'))).toBe(false);
     expect(qitianAdapter.matches(new URL('https://7net.cc.evil.com/Review'))).toBe(false);

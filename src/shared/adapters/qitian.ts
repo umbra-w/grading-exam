@@ -46,7 +46,9 @@ export const qitianAdapter: PlatformAdapter = {
     if (!isLegacyHost(url.hostname)) return false;
     // 新版 yj5 的批改页是另一套结构，交给 qitian-new（未实现前不要误命中）
     if (url.hostname.toLowerCase().startsWith('yj5.')) return false;
-    return url.pathname === '/Review' || url.pathname === '/record';
+    // /record（回评页）交给 qitian-review 包：两页 DOM 不同，选择器不能混用。
+    // 两个包都认 /record 会让 resolveAdapter 抛「多包命中」，直接停用整页。
+    return url.pathname === '/Review';
   },
 
   detect(doc) {

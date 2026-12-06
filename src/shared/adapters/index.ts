@@ -10,9 +10,10 @@
 
 import type { PlatformAdapter } from './types';
 import { qitianAdapter } from './qitian';
+import { qitianReviewAdapter } from './qitian-review';
 
 /** 注册顺序 = 优先级；先命中先返回（目前各包域名互斥，顺序不影响结果） */
-const ADAPTERS: PlatformAdapter[] = [qitianAdapter];
+const ADAPTERS: PlatformAdapter[] = [qitianReviewAdapter, qitianAdapter];
 
 export function listAdapters(): readonly PlatformAdapter[] {
   return ADAPTERS;
@@ -35,5 +36,5 @@ export function resolveAdapter(url: URL): PlatformAdapter | null {
   return hits[0] ?? null;
 }
 
-export { qitianAdapter };
+export { qitianAdapter, qitianReviewAdapter };
 export type { PaperSnapshot, PlatformAdapter, ScoreUnit, SubmitCheck } from './types';

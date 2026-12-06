@@ -1,0 +1,30 @@
+<!--
+  七天网络回评页夹具（`/record`）—— 按 2026-12-06 真机 DOM 重建。
+
+  与批改页夹具（qitian-review.html 同目录的 `qitian-review.html`）的区别：
+    · 题图容器是 `#paperimag`（少一个 e），不是 `#paperImage .reviewimg`
+    · 分数是只读文本 `#txtDFen`（评阅得分）/ `#txtGFen`（给分），不是 `#tbsN`
+    · **没有提交按钮**（回评是查看已批结果）
+
+  为什么必须单独一份：用错选择器读页面会全部落空；如果"兜底抓任意 img"，
+  会把页头二维码 / 客服图标当成答题图。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>阅卷任务 / 回评</title></head>
+<body>
+  <div id="contentMain">
+    <div id="paperTitle">高三周测（三） (生物) 第20题</div>
+    <div id="paperArea">
+      <div id="paperimag">
+        <img src="https://yjimage.oss-cn-hangzhou.aliyuncs.com/4311004/71bb0d4f-cb4f-46f4-8611-d925e6ee7bde.jpg?x-oss-process=image/auto-orient,0/crop,x_1205,y_383,w_909,h_368&amp;OSSAccessKeyId=LTAI4FdhXhqQ6m8faRA437jE&amp;Expires=1796492826&amp;Signature=abc123"
+             width="909" height="368">
+      </div>
+    </div>
+    <div id="scoreArea">
+      <label>评阅得分：</label><input id="txtDFen" type="text" value="">
+      <label>给分：</label><input id="txtGFen" type="text" value="">
+    </div>
+  </div>
+</body>
+</html>

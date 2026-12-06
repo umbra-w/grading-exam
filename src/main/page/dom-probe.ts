@@ -19,6 +19,7 @@
 import { stableImageKey, snapshotOf, isVisible, maxScoreFromOnkeydown } from '@shared/adapters/types';
 import type { PaperSnapshot, ScoreUnit } from '@shared/adapters';
 import { QITIAN_SELECTORS } from '@shared/adapters/qitian';
+import { QITIAN_REVIEW_SELECTORS } from '@shared/adapters/qitian-review';
 
 export interface ProbeSelectors {
   /** 题图候选选择器（按顺序，命中即用） */
@@ -37,6 +38,13 @@ const PROBE_SELECTORS: Record<string, ProbeSelectors> = {
     image: [QITIAN_SELECTORS.ANSWER_IMAGE],
     scoreInput: [QITIAN_SELECTORS.SCORE_INPUT],
     submit: [QITIAN_SELECTORS.SUBMIT],
+    maxScoreAttr: 'onkeydown',
+  },
+  // 回评页：题图容器少一个 e（paperimag），分数框换成 txtDFen/txtGFen，无提交按钮
+  'qitian-review': {
+    image: [QITIAN_REVIEW_SELECTORS.ANSWER_IMAGE],
+    scoreInput: ['#txtDFen, #txtGFen'],
+    submit: [],
     maxScoreAttr: 'onkeydown',
   },
 };
