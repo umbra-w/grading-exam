@@ -239,17 +239,33 @@ export class CdpSession {
    * 数字与字母键的 keyCode 由 keyInfoForKey 按 US 布局推算——
    * keyCode 错会导致 Canvas 平台忽略输入。
    */
-  async pressKey(key: string): Promise<void> {
+  async pressKey(key: string, modifiers = 0): Promise<void> {
     const info = keyInfoForKey(key);
     const common = {
       key,
       code: info.code,
       windowsVirtualKeyCode: info.keyCode,
       nativeVirtualKeyCode: info.keyCode,
+      modifiers,
     };
     await this.send('Input.dispatchKeyEvent', { type: 'keyDown', ...common, ...(info.text ? { text: info.text } : {}) });
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
   }
+
+  /**
+   * 全选并清空输入框。
+   *
+   * 为什么不能用 `pressKey('a')` 冒充全选：那只是把字母 a 敲进框里，
+   * 于是 `5` 接着变成 `5a`，清空后又被 insertText 追加 —— 分数直接串位
+   *（仿真 S3 已复现）。必须带 Ctrl（Windows/Linux）或 Cmd（macOS）修饰键。
+   * CDP 的 modifiers 位掩码：Alt=1, Ctrl=2, Meta=4, Shift=8。
+   */
+  async selectAllAndClear(): Promise<void> {
+    const mod = process.platform === 'darwin' ? 4 : 2;
+    await this.pressKey('a', mod);
+    await this.pressKey('Backspace');
+  }
+
 
   /** 逐字符输入（Canvas 场景），字符之间留出极短间隔以匹配真实按键节奏 */
   async typeText(text: string, delayMs = 30): Promise<void> {
@@ -271,7 +287,11 @@ export class CdpSession {
    * 需要真机确认；若报错应降级为整页截图后在本地裁剪。
    */
   async captureRegion(rect: Rect, devicePixelRatio = 1, viewport = { width: 1280, height: 800 }): Promise<string> {
-    const clip = toDevicePixelClip(rect, devicePixelRatio, viewport);
+    // ★ clip 的 x/y/width/height 是 **CSS 视口像素**，输出位图由浏览器按 DPR 自动放大。
+    //   旧实现乘了一次 devicePixelRatio，在 150%/200% 缩放屏上会裁到右下方错误区域。
+    //   为了兼容调用方保留参数，但换算基准固定为 1。
+    const clip = toDevicePixelClip(rect, 1, viewport);
+    void devicePixelRatio;
     const res = (await this.send('Page.captureScreenshot', {
       format: 'png',
       clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 },

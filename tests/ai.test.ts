@@ -13,6 +13,8 @@ import {
   callAI,
   gradeQuestion,
   parseJsonLoose,
+  parsePaperState,
+  parseStrictScore,
   sanitizeGradeResult,
   snapToGranularity,
   testConnection,
@@ -543,5 +545,57 @@ describe('compat —— 供应商调用与思考模式防回归', () => {
   it('客观题严格比对（默认行为）', () => {
     expect(compareObjective(' A,B ', 'A,B')).toBe(true);
     expect(compareObjective('B,A', 'A,B')).toBe(false); // 严格顺序
+  });
+});
+describe('严格分数解析（P0：8/10 不得变成 810）', () => {
+  it('纯数值与带单位', () => {
+    expect(parseStrictScore('8')).toBe(8);
+    expect(parseStrictScore('8.5')).toBe(8.5);
+    expect(parseStrictScore('8分')).toBe(8);
+    expect(parseStrictScore('8 pts')).toBe(8);
+    expect(parseStrictScore(7)).toBe(7);
+  });
+
+  it('n/m 只在分母等于满分时取分子，否则拒绝猜测', () => {
+    expect(parseStrictScore('8/10', 10)).toBe(8);
+    expect(parseStrictScore('8/10', 12)).toBeNull();
+    expect(parseStrictScore('8/10')).toBe(8); // 未给满分时不校验分母，但不拼成 810
+  });
+
+  it('非数值一律 null，不静默记 0', () => {
+    expect(parseStrictScore('abc')).toBeNull();
+    expect(parseStrictScore('')).toBeNull();
+    expect(parseStrictScore('满分')).toBeNull();
+    expect(parseStrictScore(null)).toBeNull();
+  });
+});
+
+describe('试卷状态解析（P0：未完成不得判成任务结束）', () => {
+  it('否定词优先归 normal', () => {
+    expect(parsePaperState('未完成')).toBe('normal');
+    expect(parsePaperState('非空白')).toBe('normal');
+    expect(parsePaperState('没有错位')).toBe('normal');
+  });
+
+  it('白名单精确匹配', () => {
+    expect(parsePaperState('blank')).toBe('blank');
+    expect(parsePaperState('空白')).toBe('blank');
+    expect(parsePaperState('已完成')).toBe('task_finished');
+    expect(parsePaperState('task_finished')).toBe('task_finished');
+    expect(parsePaperState('错位')).toBe('mismatched');
+    expect(parsePaperState('乱写的状态')).toBe('normal');
+  });
+});
+
+describe('空白卷低置信必须保留复核', () => {
+  it('blank + confidence<0.85 → reviewRequested=true', () => {
+    const r = sanitizeGradeResult({ paperState: 'blank', score: 0, confidence: 0.5, comment: '' }, 12);
+    expect(r).not.toBeNull();
+    expect(r!.reviewRequested).toBe(true);
+  });
+
+  it('blank + confidence 高 → 不强制复核', () => {
+    const r = sanitizeGradeResult({ paperState: 'blank', score: 0, confidence: 0.95, comment: '' }, 12);
+    expect(r!.reviewRequested).toBe(false);
   });
 });

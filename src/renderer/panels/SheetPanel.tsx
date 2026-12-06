@@ -262,7 +262,7 @@ export function SheetPanel(): JSX.Element {
           type: 'objective',
           fullScore: 5,
           rect: drawingRect,
-          standardAnswer: 'A',
+          standardAnswer: '',
           optionCount: 4,
         };
         setRegions((prev) => [...prev, newRegion]);
@@ -304,7 +304,22 @@ export function SheetPanel(): JSX.Element {
           const matrix = imageDataToGrayscaleMatrix(imgData);
           const omr = detectBubbleMarks(matrix, { optionCount: r.optionCount ?? 4 });
 
-          const standard = r.standardAnswer?.trim().toUpperCase() ?? 'A';
+          const standard = r.standardAnswer?.trim().toUpperCase() ?? '';
+          // ★ 没配标准答案时绝不能拿臆造的值判分——学生会被全判错且无人察觉。
+          if (!standard) {
+            questionResults.push({
+              questionNo: r.questionNo,
+              type: 'objective',
+              fullScore: r.fullScore,
+              awardedScore: 0,
+              status: 'zero',
+              studentAnswer: omr.recognizedAnswer || '(未作答)',
+              comment: '未配置标准答案，拒绝判分（需人工复核）',
+              confidence: 0,
+              rect: r.rect,
+            });
+            continue;
+          }
           const student = omr.recognizedAnswer;
           const isCorrect = student === standard;
           const awarded = isCorrect ? r.fullScore : 0;
@@ -341,7 +356,8 @@ export function SheetPanel(): JSX.Element {
             });
 
             const gradeVal = aiRes.grade?.score;
-            const awarded = typeof gradeVal === 'number' ? gradeVal : Math.round(r.fullScore * 0.7);
+            const hasScore = typeof gradeVal === 'number' && Number.isFinite(gradeVal);
+            const awarded = hasScore ? gradeVal : 0;
             totalScore += awarded;
 
             questionResults.push({
@@ -349,25 +365,23 @@ export function SheetPanel(): JSX.Element {
               type: 'subjective',
               fullScore: r.fullScore,
               awardedScore: awarded,
-              status: awarded === r.fullScore ? 'full' : awarded > 0 ? 'partial' : 'zero',
+              status: !hasScore ? 'zero' : awarded === r.fullScore ? 'full' : awarded > 0 ? 'partial' : 'zero',
               studentAnswer: '(手写作答切片)',
-              comment: aiRes.grade?.comment || 'AI 智能评分完成',
-              confidence: aiRes.grade?.confidence ?? 0.85,
+              comment: hasScore ? (aiRes.grade?.comment || 'AI 智能评分完成') : 'AI 未返回有效分数，本题未评分（需人工复核）',
+              confidence: hasScore ? (aiRes.grade?.confidence ?? 0.8) : 0,
               rect: r.rect,
             });
           } catch {
-            // 离线或 API 未配时的优雅降级评分
-            const awarded = Math.round(r.fullScore * 0.8);
-            totalScore += awarded;
+            // ★ 不造分：AI 失败就记 0 分 + 待评，而不是按 80% 给一个看起来正常的分数
             questionResults.push({
               questionNo: r.questionNo,
               type: 'subjective',
               fullScore: r.fullScore,
-              awardedScore: awarded,
-              status: 'partial',
-              studentAnswer: '(离线切片)',
-              comment: '本地评估得分 (如需模型高精细则评分请在设置中配置 API Key)',
-              confidence: 0.8,
+              awardedScore: 0,
+              status: 'zero',
+              studentAnswer: '(未评分)',
+              comment: 'AI 评分失败，本题未评分（需人工复核；配置 API Key 后重试）',
+              confidence: 0,
               rect: r.rect,
             });
           }

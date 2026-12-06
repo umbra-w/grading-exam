@@ -207,7 +207,7 @@ src/
 
 | 想验证什么 | 可行手段 |
 |---|---|
-| 纯逻辑正确性 | vitest（已覆盖 963 项） |
+| 纯逻辑正确性 | vitest（已覆盖 974 项） |
 | 界面布局与配色 | `pnpm ui:verify`（Edge 无头渲染，见 §5.1） |
 | 窗口/CDP/拾取行为 | **必须上真机**，本地做不到，不要假装能验 |
 
@@ -506,12 +506,12 @@ pnpm test           # 同上
 ### 8.2 测试先行（针对纯逻辑）
 
 纯逻辑模块**先写测试再写实现**。理由同 §4.4：这是唯一能在本机验证的手段。
-已覆盖 963 项（42 套件）：`review` 72 / `geometry` 66 / `ai` 60 / `picker` 54 /
+已覆盖 974 项（43 套件）：`review` 72 / `geometry` 66 / `ai` 67 / `picker` 54 /
 `ensemble` 51 / `locator` 45 / `objective` 39 / `paper` 39 / `answer-import` 39 /
 `autoloop` 37 /
 `selector` 35 / `auto-orchestrator` 34 / `parse` 34 / `paper-entry` 33 /
 `analysis` 32 / `quality` 30 / `gray-stats` 8 / `grade-pipeline` 15 / `export` 19 / `isolation` 19 / `pick-protocol` 16 /
-`quality-yield` 15 / `store-path` 14 / `zero-network` 10 / `preview-parity` 9 /
+`quality-yield` 15 / `store-path` 14 / `zero-network` 10 / `preview-parity` 9 / `preview-bridge-vm` 4 /
 `preload-format` 6 / `annotate` 2 / `crop` 5 / `keypad` 4 / `omr` 9 / `math-integrity` 12 / `adapter-qitian` 15 / `grading-calibration` 14 / `grading-rubric` 20 / `platform-presets` 6 / `recovery` 4 / `grade-v2-features` 6 / `sim` 35（S0 产物 / S1 OMR / S2 整卷 / S3 填分 / S4-S5 复核与对抗）。
 
 > 计数会随开发变动。改完测试顺手核一次真实数字，别让文档比代码慢半拍

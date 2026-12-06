@@ -95,21 +95,6 @@ window.gradingExam = {
     };
   },
 
-  aiTest: async () => ({ ok: true, text: 'pong', usage: { prompt: 8, completion: 2, total: 10, costCNY: 0 }, diag: { model: 'deepseek-v4' } }),
-  aiGrade: async () => ({ ok: true, text: '', usage: { prompt: 900, completion: 120, total: 1020, costCNY: 0.02 }, diag: { model: 'x' } }),
-  aiGradeMulti: async () => ({ ok: true, text: '', usage: { prompt: 2700, completion: 360, total: 3060, costCNY: 0.06 }, diag: { model: 'x' } }),
-  aiParsePaper: async () => ({ ok: true, text: '', usage: { prompt: 0, completion: 0, total: 0, costCNY: 0 }, diag: { model: 'x' } }),
-  aiExtractRubric: async () => ({
-    ok: true,
-    rubric: {
-      stem: '题目题干',
-      questionType: 'short',
-      fullScore: 10,
-      referenceAnswer: '参考答案',
-      scoringPoints: ['得分点1: 5分', '得分点2: 5分'],
-    },
-    usage: { prompt: 0, completion: 0, total: 0, costCNY: 0 },
-  }),
   aiOptimizeCriteria: async () => ({
     ok: true,
     result: {
@@ -119,7 +104,6 @@ window.gradingExam = {
       rawText: '{}',
     },
   }),
-  aiVisionAnswers: async () => ({ ok: true, text: '', usage: { prompt: 0, completion: 0, total: 0, costCNY: 0 }, diag: { model: 'x' } }),
 
   browserOpen: async () => ({ ok: true }),
   browserNavigate: async () => ({ ok: true }),
@@ -128,10 +112,6 @@ window.gradingExam = {
   recoverySave: async () => ({ ok: true }),
   recoveryClear: async () => ({ ok: true }),
   browserClose: async () => ({ ok: true }),
-  windowCompact: async (enable) => ({ ok: true, isCompact: Boolean(enable) }),
-  recoveryCheck: async () => ({ hasCrash: false }),
-  recoverySave: async () => ({ ok: true }),
-  recoveryClear: async () => ({ ok: true }),
 
   pickerStart: async () => ({ ok: true }),
   pickerCancel: async () => ({ ok: true }),
@@ -324,11 +304,6 @@ window.gradingExam = {
     diag: { model: 'preview-model', finishReason: 'stop', httpStatus: 200 },
   }),
 
-  /* ---- 客观题本地比对（零网络零 token） ---- */
-  // 特意演示 suspect 分支：学生写了选项内容而不是字母。
-  // 真实实现里这个分支**不给分且要求人工确认**，界面必须能看到它，
-  // 否则这个最容易被忽略的分支就永远没被人看过。
-  compareObjective: async () => ({
   /*
    * 连续阅卷（Phase 5）。预览里这三个方法**只做假响应**：
    *   · auto:start 返回 ok:true，让面板切到"运行中"的样子
@@ -339,6 +314,12 @@ window.gradingExam = {
   autoStart: async () => ({ ok: true }),
   autoStop: async () => ({ ok: true }),
   autoConfirm: async () => ({ ok: true }),
+
+  /* ---- 客观题本地比对（零网络零 token） ---- */
+  // 特意演示 suspect 分支：学生写了选项内容而不是字母。
+  // 真实实现里这个分支**不给分且要求人工确认**，界面必须能看到它，
+  // 否则这个最容易被忽略的分支就永远没被人看过。
+  compareObjective: async () => ({
     verdict: 'suspect',
     awarded: false,
     normalized: '碳酸钙的摩尔质量',

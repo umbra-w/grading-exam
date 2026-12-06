@@ -311,6 +311,61 @@ function asNumber(v: unknown): number | null {
   return null;
 }
 
+/**
+ * 严格分数提取（用于 score / subScores）。
+ *
+ * 与 `asNumber` 的区别：**拒绝任何"剥掉非数字字符再拼起来"的猜测**。
+ * 旧实现把 "8/10" 清洗成 "810"，再夹到满分变成 10 分——8 分题静默变满分，
+ * 而且看起来完全正常。这里只接受：
+ *   - 纯数值："8"、"8.5"、"-1"
+ *   - 分子/分母：仅当分母等于该题满分时取分子，否则返回 null（不猜）
+ *   - 带单位："8分"、"8 pts"
+ * 其余一律 null，由调用方判失败（绝不猜分数）。
+ */
+export function parseStrictScore(v: unknown, fullScore?: number): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string') return null;
+
+  const s = v
+    .replace(/[\uff10-\uff19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[．。]/g, '.')
+    .replace(/\s*(分|pts?|points?)\s*$/i, '')
+    .trim();
+  if (!s) return null;
+
+  const frac = /^(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(s);
+  if (frac) {
+    const num = Number(frac[1]);
+    const den = Number(frac[2]);
+    if (fullScore !== undefined && Math.abs(den - fullScore) > 1e-6) return null;
+    return Number.isFinite(num) ? num : null;
+  }
+
+  if (!/^-?\d+(?:\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * 试卷状态解析：白名单精确匹配，**否定词优先**。
+ *
+ * 旧实现用 `includes('完成')`，于是模型说「未完成」也被判成 task_finished，
+ * 学生整张卷直接按 0 分走填分——这是最危险的方向（错判成"任务结束"不会复核）。
+ * 现在：含否定词（未/没/非/不）一律归 normal；未知状态也归 normal（保守）。
+ */
+export function parsePaperState(raw: unknown): PaperState {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!s) return 'normal';
+  if (/(未|没|非|不|not_|un|incomplete)/.test(s)) return 'normal';
+  if (s === 'normal' || s === '正常' || s === '正常卷') return 'normal';
+  if (s === 'blank' || s === '空白' || s === '空白卷') return 'blank';
+  if (s === 'task_finished' || s === '已完成' || s === '阅卷完成' || s === '无待评试卷') {
+    return 'task_finished';
+  }
+  if (s === 'mismatched' || s === '错位' || s === '错位答卷') return 'mismatched';
+  return 'normal';
+}
+
 /** 按 0.5 分粒度吸附，避免出现 5.3 这种不符合阅卷惯例的分数 */
 export function snapToGranularity(score: number, granularity = 0.5): number {
   if (granularity <= 0) return score;
@@ -336,19 +391,12 @@ export function sanitizeGradeResult(raw: unknown, fullScore: number): GradeResul
   if (!obj || typeof obj !== 'object') return null;
 
   // 1. 提取试卷四状态 (正常/空白/任务完成/错位)
-  let paperState: PaperState = 'normal';
-  const rawState = asString(obj.paperState || obj['试卷状态']).toLowerCase();
-  if (rawState.includes('blank') || rawState.includes('空白')) {
-    paperState = 'blank';
-  } else if (rawState.includes('finish') || rawState.includes('完成') || rawState.includes('结束')) {
-    paperState = 'task_finished';
-    warnings.push('检测到平台阅卷已完成指示图');
-  } else if (rawState.includes('mismatch') || rawState.includes('错位') || rawState.includes('其他题目')) {
-    paperState = 'mismatched';
-    warnings.push('检测到疑似错位答卷或答非所问，强制置入复核队列');
-  }
+  //    白名单 + 否定词优先：旧实现 includes('完成') 会把「未完成」误判成 task_finished。
+  const paperState: PaperState = parsePaperState(obj.paperState ?? obj['试卷状态']);
+  if (paperState === 'task_finished') warnings.push('检测到平台阅卷已完成指示图');
+  if (paperState === 'mismatched') warnings.push('检测到疑似错位答卷或答非所问，强制置入复核队列');
 
-  const rawScore = asNumber(obj.score);
+  const rawScore = parseStrictScore(obj.score, fullScore);
   if (rawScore === null) {
     // 特殊状态下允许没有显式分数时按 0 处理
     if (paperState === 'blank' || paperState === 'task_finished' || paperState === 'mismatched') {
@@ -405,13 +453,20 @@ export function sanitizeGradeResult(raw: unknown, fullScore: number): GradeResul
   } else if (paperState === 'task_finished') {
     reviewRequested = false;
   } else if (paperState === 'blank') {
-    reviewRequested = false;
+    // 淡铅笔/浅墨迹被 VLM 误判空白时会直接按 0 分走填分（不可逆）。
+    // 因此低置信的"空白"必须保留人工复核，不能静默放行。
+    if (confidence < 0.85) {
+      reviewRequested = true;
+      warnings.push(`空白卷但 confidence=${confidence.toFixed(2)} < 0.85，保留人工复核（防误判空白直接 0 分）`);
+    } else {
+      reviewRequested = false;
+    }
   }
 
   // 2. 四则运算对账 (sizhejisuan)
   let subScores: number[] | undefined;
   if (Array.isArray(obj.subScores)) {
-    subScores = obj.subScores.map((v) => asNumber(v) ?? 0);
+    subScores = obj.subScores.map((v) => parseStrictScore(v, fullScore) ?? 0);
   }
   const mathExpression = asString(obj.mathExpression || obj['分数计算']);
   const mathIntegrity = verifyMathIntegrity({
