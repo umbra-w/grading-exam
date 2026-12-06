@@ -360,3 +360,24 @@ Electron 启动后经 CDP 在渲染进程调用，实际结果：
 顺带修掉一个真机才暴露的调用错误：`browserOpen` 的签名是
 `(url: string, kernel?)`，不是 `({url})`；传对象会在主进程报
 `cfg.url.trim is not a function`。
+
+### B3.3 · 2026-12-06 真机发现：七天回评页与批改页是两套 DOM
+
+在 Electron 内完整走通"登录 → 阅卷任务 → 立即进入 → 回评"，真实页面（`/record?...th=20`）
+的 DOM 与批改页夹具不一致：
+
+| 元素 | 适配包/夹具假设（`/Review`） | 真实回评页（`/record`） |
+|---|---|---|
+| 题图容器 | `#paperImage .reviewimg img` | `#paperimag img`（少一个 e） |
+| 分数输入 | `#dutailBot input[id^="tbs"]` | `#txtDFen` / `#txtGFen` |
+| 提交按钮 | `#subfen` | **不存在**（回评是只读查看） |
+
+探测返回 `detected:false` + 三条"读不到元素"，这是**正确的安全行为**：
+适配包的 `matches('/record')` 为真，但选择器属于批改页，读不到就停下，**没有拿错选择器硬读**。
+
+结论与待办：
+
+1. `/record` 回评页应单独注册一个**只读**适配变体（`qitian-review`），
+   选择器用 `#paperimag img` + `#txtDFen/#txtGFen`，**不提供提交**；
+2. 填分/提交只能在**有待阅卷**的 `/Review` 页验证——当前任务 431/431 已完成，取不到；
+3. 平台识别（matches）与元素读取（选择器）必须按 **path 分派**，不能只按域名。
