@@ -866,7 +866,9 @@ function registerBrowserHandlers(): void {
   ipcMain.handle('page:read', async (_e, adapterId: string) => {
     const probe = await platform.readDomProbe(adapterId);
     if (!probe.ok) return { ok: false, error: probe.error ?? '页面探测失败' };
-    const parsed = parseProbeResult(probe.raw ?? '');
+    // 回评包是只读的：没有提交按钮属于正常形态，不能判成非批改页
+    const requireSubmit = adapterId !== 'qitian-review';
+    const parsed = parseProbeResult(probe.raw ?? '', undefined, { requireSubmit });
     return {
       ok: true,
       detected: parsed.detected,

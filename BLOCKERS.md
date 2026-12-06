@@ -381,3 +381,27 @@ Electron 启动后经 CDP 在渲染进程调用，实际结果：
    选择器用 `#paperimag img` + `#txtDFen/#txtGFen`，**不提供提交**；
 2. 填分/提交只能在**有待阅卷**的 `/Review` 页验证——当前任务 431/431 已完成，取不到；
 3. 平台识别（matches）与元素读取（选择器）必须按 **path 分派**，不能只按域名。
+
+### B3.4 · 2026-12-06 真机通过：七天回评页可读（detected=true）
+
+补齐只读适配变体后，在真实回评页（`/record?...th=20`，进度 431/431）经 CDP 实测：
+
+```json
+{"ok":true,"detected":true,
+ "units":[{"id":"txtDFen","label":"","maxScore":null},
+          {"id":"txtGFen","label":"","maxScore":null}],
+ "problems":[],
+ "pageUrl":"https://yj.7net.cc/record?km=%u751F%u7269&yjType=yj&th=20&viewIndex=0&teacherGuid=…"}
+```
+
+关键改动：**是否要求提交按钮由适配包能力决定**。
+回评页本来就没有提交按钮，拿批改页"三特征"去要求它会把可读页判成不可读。
+现在 `parseProbeResult(raw, host, { requireSubmit })` 显式传参，
+主进程按 `adapterId !== 'qitian-review'` 决定——不在解析层猜。
+
+至此七天网络的两类页面都接通：
+
+| 页面 | 适配包 | 可读 | 可提交 |
+|---|---|---|---|
+| 批改页 `/Review` | `qitian` | ✅ | ⚠ 未验证（需待阅卷任务） |
+| 回评页 `/record` | `qitian-review` | ✅ 真机通过 | ❌ 只读（设计如此） |

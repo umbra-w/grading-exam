@@ -120,7 +120,14 @@ export interface ParsedProbe {
  *   - 图片键必须去签名（否则同一份卷两次读不等）；
  *   - 满分读不到给 null，**不猜**。
  */
-export function parseProbeResult(raw: string, expectedUrlHost?: string): ParsedProbe {
+export function parseProbeResult(
+  raw: string,
+  expectedUrlHost?: string,
+  options: { requireSubmit?: boolean } = {},
+): ParsedProbe {
+  // 回评页本来就没有提交按钮（只读），不能拿批改页三特征去要求它。
+  // 是否要求提交由适配包能力决定，调用方传进来，不在解析层猜。
+  const requireSubmit = options.requireSubmit ?? true;
   const problems: string[] = [];
   let data: ProbeResult;
   try {
@@ -161,11 +168,12 @@ export function parseProbeResult(raw: string, expectedUrlHost?: string): ParsedP
   });
 
   const hasSubmit = data.hasSubmit === true;
-  const detected = Boolean(paper) && units.length > 0 && hasSubmit;
+  const detected = Boolean(paper) && units.length > 0 && (hasSubmit || !requireSubmit);
 
   if (!paper) problems.push('页面上没有可见的答题图（未加载完、已换卷，或不是批改页）');
   if (!units.length) problems.push('页面上没有可见的分数输入框');
-  if (!hasSubmit) problems.push('页面上找不到提交按钮');
+  // 只读页（回评）不要求提交按钮；有要求时缺了才是问题
+  if (requireSubmit && !hasSubmit) problems.push('页面上找不到提交按钮');
 
   return { detected, paper, units, problems, pageUrl };
 }

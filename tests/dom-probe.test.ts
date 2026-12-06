@@ -107,3 +107,25 @@ describe('回传解析', () => {
     expect(r.problems.join('|')).toContain('合法 JSON');
   });
 });
+
+
+describe('回评页：不要求提交按钮', () => {
+  it('★ requireSubmit=false 时，无提交按钮也能判为可读页', () => {
+    const r = parseProbeResult(payload({ hasSubmit: false }), undefined, { requireSubmit: false });
+    expect(r.detected).toBe(true);
+    expect(r.problems.join('|')).not.toContain('提交按钮');
+    expect(r.units.length).toBeGreaterThan(0);
+  });
+
+  it('默认（批改页）仍要求提交按钮', () => {
+    const r = parseProbeResult(payload({ hasSubmit: false }));
+    expect(r.detected).toBe(false);
+    expect(r.problems.join('|')).toContain('提交按钮');
+  });
+
+  it('回评页缺图仍不算可读（图是必需的）', () => {
+    const r = parseProbeResult(payload({ images: [], hasSubmit: false }), undefined, { requireSubmit: false });
+    expect(r.detected).toBe(false);
+    expect(r.problems.join('|')).toContain('答题图');
+  });
+});
