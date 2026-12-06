@@ -212,3 +212,120 @@ export function detectDrift(
   }
   return { drifted: false, reason: '未超过漂移阈值' };
 }
+
+/* ------------------------------------------------ 小样本置信界（Q4） */
+
+/**
+ * 确定性 PRNG（Mulberry32）。为什么不用 Math.random：
+ * 校准结论必须可复现——同一个样本集重跑要给出同一组区间，否则"今天通过、
+ * 明天不通过"就成了掷骰子。种子固定后，测试也能断言确定值。
+ */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface MaeBounds {
+  /** 90% 双侧区间（覆盖率目标 ≥ 90%） */
+  ci90: [number, number];
+  /** 99% 单侧上界：用它判放行，把误放行率压到 ≤ 1% */
+  ucb99: number;
+}
+
+/**
+ * 归一化 MAE 的 Dirichlet 后验区间（Bayesian Bootstrap）。
+ *
+ * 为什么需要它：n=20 时样本均值标准误约 2.3%（σ≈0.10 / √20），
+ * 点估计 <= 12% 就直接放行，一道真实 13.5% 的题有 >25% 概率被误放行。
+ * 更糟的是 20 份恰好全对时，普通 bootstrap 会给出 [0,0] 的退化区间。
+ *
+ * 做法：给观测误差附加**一个保守伪样本**（默认 0.20，即比阈值宽 1.25 倍的
+ * 归一化误差），用 Exp(1) 权重抽样逼近 Dirichlet(1,...,1) 后验。
+ * 伪样本的作用是"不让区间塌缩"——代价是永远偏保守，这正是我们要的。
+ */
+export function bayesianMaeBounds(
+  normErrors: readonly number[],
+  options: { priorError?: number; rounds?: number; seed?: number } = {},
+): MaeBounds {
+  const priorError = options.priorError ?? 0.2;
+  const rounds = options.rounds ?? 2000;
+  const xs = [...normErrors.map((x) => (Number.isFinite(x) && x >= 0 ? x : 0)), priorError];
+  const n = xs.length;
+  const rand = mulberry32(options.seed ?? 20261206 + normErrors.length);
+  const draws = new Float64Array(rounds);
+
+  for (let b = 0; b < rounds; b++) {
+    let wSum = 0;
+    let weighted = 0;
+    for (let i = 0; i < n; i++) {
+      const u = Math.max(1e-12, rand());
+      const w = -Math.log(u);
+      wSum += w;
+      weighted += w * xs[i]!;
+    }
+    draws[b] = wSum > 0 ? weighted / wSum : priorError;
+  }
+  draws.sort();
+  const at = (p: number) => draws[Math.min(rounds - 1, Math.max(0, Math.floor(rounds * p)))]!;
+  return { ci90: [at(0.05), at(0.95)], ucb99: at(0.99) };
+}
+
+/**
+ * 比例（如"±2 分内占比"）的 99% 单侧下界（Wilson + 一个保守伪失败）。
+ *
+ * 为什么加伪失败：20/20 全中时 Wilson 下界仍是 0.83 左右，看起来"很稳"，
+ * 但 20 份全中不能证明总体 95%。加 1 个伪失败后 20/20 的下界约为 0.79，
+ * 更接近"只测了 20 份"的真实不确定性。
+ */
+export function conservativeRateLcb99(hits: number, n: number): number {
+  if (!Number.isFinite(hits) || !Number.isFinite(n) || n <= 0) return 0;
+  const z = 2.3263;
+  const nEff = n + 1;
+  const p = Math.min(1, Math.max(0, hits / nEff));
+  const denom = 1 + (z * z) / nEff;
+  const centre = (p + (z * z) / (2 * nEff)) / denom;
+  const half = (z * Math.sqrt((p * (1 - p)) / nEff + (z * z) / (4 * nEff * nEff))) / denom;
+  return Math.max(0, centre - half);
+}
+
+/**
+ * 带置信界的定档：点估计达标还不够，**99% 上界也要达标**才允许 auto-prefill。
+ *
+ * 为什么不用 `evaluateQuestion` 里的点估计直接放行：那正是"20 份全对就放飞"的
+ * 一类错误来源。这里把灰色地带引导到 `prefill-confirm`（预填 + 逐份确认），
+ * 老师本来就要看，不会额外增加太多负担。
+ */
+export function decideModeWithBounds(
+  report: Pick<CalibrationReport, 'n' | 'normalizedMae' | 'withinToleranceRate' | 'missing'>,
+  bounds: MaeBounds,
+  options: { thresholds?: CalibrationThresholds; toleranceLcb99?: number } = {},
+): { mode: CalibrationMode; reasons: string[] } {
+  const th = options.thresholds ?? DEFAULT_THRESHOLDS;
+  const reasons: string[] = [];
+  if (report.n < th.minSamples) return { mode: 'uncalibrated', reasons: [`样本不足：${report.n} < ${th.minSamples}`] };
+
+  if (report.normalizedMae > th.maxNormalizedMae + 1e-9) {
+    reasons.push(`点估计 ${(report.normalizedMae * 100).toFixed(1)}% 已超上限，直接降级`);
+    return { mode: 'assist-only', reasons };
+  }
+  if (bounds.ucb99 > th.maxNormalizedMae + 1e-9) {
+    reasons.push(
+      `点估计达标但 99% 上界 ${(bounds.ucb99 * 100).toFixed(1)}% 仍超上限（样本不足以排除坏运气），先走预填+确认`,
+    );
+    return { mode: 'prefill-confirm', reasons };
+  }
+  if (report.withinToleranceRate < th.minWithinTolerance - 1e-9) {
+    reasons.push(`±2 内占比 ${(report.withinToleranceRate * 100).toFixed(1)}% 低于下限`);
+    return { mode: 'assist-only', reasons };
+  }
+  if (report.missing > 0) {
+    reasons.push(`有 ${report.missing} 份无有效输出`);
+    return { mode: 'prefill-confirm', reasons };
+  }
+  return { mode: 'auto-prefill', reasons };
+}

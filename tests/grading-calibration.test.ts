@@ -13,6 +13,9 @@ import {
   detectDrift,
   evaluateAll,
   evaluateQuestion,
+  bayesianMaeBounds,
+  conservativeRateLcb99,
+  decideModeWithBounds,
   groupByQuestion,
   type CalibrationSample,
 } from '@shared/grading-calibration';
@@ -136,5 +139,59 @@ describe('默认阈值来自实测', () => {
     const r = evaluateQuestion('q20', samples([...Array(12).fill(0), ...Array(8).fill(2)]).slice(0, 20));
     expect(r.normalizedMae).toBeLessThanOrEqual(DEFAULT_THRESHOLDS.maxNormalizedMae);
     expect(r.withinToleranceRate).toBeGreaterThanOrEqual(DEFAULT_THRESHOLDS.minWithinTolerance);
+  });
+});
+
+describe('小样本置信界（Q4）', () => {
+  it('全 0 误差也不塌缩：后验上界仍显著大于 0', () => {
+    const b = bayesianMaeBounds(Array(20).fill(0));
+    // 不塌缩：有伪样本兜底，上界必须为正
+    expect(b.ucb99).toBeGreaterThan(0);
+    // 也不能过保守到把任何题都禁掉：上界应仍在阈值以内
+    expect(b.ucb99).toBeLessThan(DEFAULT_THRESHOLDS.maxNormalizedMae);
+    expect(b.ci90[0]).toBeGreaterThanOrEqual(0);
+    expect(b.ci90[1]).toBeGreaterThan(b.ci90[0]);
+  });
+
+  it('确定性：同输入同区间（可复现，不掷骰子）', () => {
+    const a = bayesianMaeBounds([0.02, 0.05, 0.1, 0.03], { rounds: 500 });
+    const b = bayesianMaeBounds([0.02, 0.05, 0.1, 0.03], { rounds: 500 });
+    expect(a).toEqual(b);
+  });
+
+  it('n=20 且真实 13.5% 误差：点估计看似勉强，99% 上界超限 → 不许 auto-prefill', () => {
+    // 构造均值 13.5% 的 20 个误差，但恰好不含大偏差（支撑集偏窄）
+    const errs = Array(20).fill(0.135);
+    const bounds = bayesianMaeBounds(errs);
+    const report = { n: 20, normalizedMae: 0.135, withinToleranceRate: 1, missing: 0 };
+    const d = decideModeWithBounds(report, bounds);
+    expect(d.mode).toBe('assist-only'); // 点估计已超限
+  });
+
+  it('n=20 且真实 10.5% 误差：点估计达标但上界超限 → prefill-confirm 而非放行', () => {
+    const errs = Array(20).fill(0.105);
+    const bounds = bayesianMaeBounds(errs);
+    const report = { n: 20, normalizedMae: 0.105, withinToleranceRate: 1, missing: 0 };
+    const d = decideModeWithBounds(report, bounds);
+    expect(d.mode).toBe('prefill-confirm');
+    expect(d.reasons.join('|')).toContain('99% 上界');
+  });
+
+  it('n=20 且 5% 误差：区间足够窄，允许 auto-prefill', () => {
+    const errs = Array(20).fill(0.05);
+    const bounds = bayesianMaeBounds(errs);
+    const report = { n: 20, normalizedMae: 0.05, withinToleranceRate: 0.95, missing: 0 };
+    const d = decideModeWithBounds(report, bounds);
+    expect(d.mode).toBe('auto-prefill');
+  });
+
+  it('比例下界：20/20 全中不等于 95%（加一个保守伪失败）', () => {
+    const lcb = conservativeRateLcb99(20, 20);
+    expect(lcb).toBeGreaterThan(0.7);
+    expect(lcb).toBeLessThan(0.9);
+  });
+
+  it('比例下界：样本越少越保守', () => {
+    expect(conservativeRateLcb99(5, 5)).toBeLessThan(conservativeRateLcb99(50, 50));
   });
 });
