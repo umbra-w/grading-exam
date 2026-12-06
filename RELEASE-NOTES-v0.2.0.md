@@ -63,6 +63,12 @@ Git tag：`v0.2.0`（提交 `da871ae` 之后的 release 构建）
 - 修复 `scripts/make_icon.ps1` 在 PowerShell 7 下的 `DrawLines` 类型错误
 - 修复 `scripts/check_package.py` 仍检查 `out/main/index.js`（实际产物已是 `.cjs`）
 
+## 文档
+
+- `README.md`（303 行）已重写为详细教程：快速开始、七个使用场景、设置速查、
+  7 条常见问题、数据与隐私、开发者命令。
+- `RELEASE-NOTES-v0.2.0.md` 随包附带在 `release/` 目录。
+
 ## 验证结果
 
 | 检查 | 结果 |
