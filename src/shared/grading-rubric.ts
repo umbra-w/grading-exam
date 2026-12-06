@@ -69,8 +69,15 @@ export interface Rubric {
   version: number;
   /** 题目原文（用于复核与审计，不参与判定） */
   stem?: string;
-  /** 每空满分 */
+  /** 每空满分（各空相同时用这个，避免每题都写一遍） */
   blankFullScore: number;
+  /**
+   * 单空分值覆盖（可选）。真实试卷常出现"前 4 空各 2 分、最后 1 空 4 分"，
+   * 统一的 blankFullScore 表达不了，必须允许逐空覆盖。
+   */
+  blankScores?: Record<string, number>;
+  /** 题干声明的总分（用于槽位守恒校验，不参与判定） */
+  declaredTotalScore?: number;
   blanks: Record<string, RubricBlank>;
 }
 
