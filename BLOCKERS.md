@@ -342,3 +342,21 @@ arbitration_reason = "A 未给单位分，B 给分，经仲裁单位缺失扣 0.
 
 **对"未验证"项的影响**：渲染层视觉/交互、CDP 拾取、`scripts/smoke-main.cjs`
 现在**可以真机验证**了。仍需人工推进的只剩真实阅卷平台账号与教师标注数据。
+
+### B3.2 · 2026-12-06 真机验证：七天页面探测链路端到端跑通
+
+Electron 启动后经 CDP 在渲染进程调用，实际结果：
+
+| 调用 | 结果 | 说明 |
+|---|---|---|
+| `browserOpen('https://yj.7net.cc/Default?hasRucode=0')` | `{ok:true}` | 阅卷窗口真的打开（BrowserWindow + CDP 可用） |
+| `pageRead('qitian')` | `{ok:true, detected:false, problems:[三条], pageUrl:"https://yj.7net.cc/Default?hasRucode=0"}` | 探测脚本在真实页面执行；Default 是任务列表页，三特征守卫正确拒绝 |
+| `pageRead('nope')` | `{ok:false, error:"没有为 nope 登记探测选择器"}` | 未登记平台不猜 |
+
+结论：**IPC → browser → CDP 注入 → 页面执行 → 解析回传**整条链路已验证。
+要拿到 `detected:true` 还差一个真实批改页（需登录态 + 有待阅任务），
+而该账号任务已 431/431 完成——这不是代码问题，是账号状态问题。
+
+顺带修掉一个真机才暴露的调用错误：`browserOpen` 的签名是
+`(url: string, kernel?)`，不是 `({url})`；传对象会在主进程报
+`cfg.url.trim is not a function`。
