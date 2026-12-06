@@ -272,6 +272,14 @@ export interface GradeResult {
   paperState?: PaperState;
   /** 各小题/得分点分数列表 */
   subScores?: number[];
+  /**
+   * 逐空保真转写（视觉模型输出的原文，key = rubric 的 blankId）。
+   *
+   * 为什么带在 GradeResult 上：rubric 判定需要知道「模型到底识别出了什么」，
+   * 而不是只看一个总分。没有转写时规则判分无从下手，只能退回模型分。
+   * 它同时也是审计记录（grading-audit）的转写来源。
+   */
+  transcripts?: Record<string, string>;
   /** 模型给出的算术表达式（如 "1+2+2+0=5"） */
   mathExpression?: string;
   /** 本地四则运算对账审计结果 */

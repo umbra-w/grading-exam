@@ -38,6 +38,11 @@ export interface PaperQuestion {
   referenceAnswer?: string;
   /** 主观题评分要点（AI 评分输入）。分号分隔由 UI 拆成数组 */
   scoringPoints?: string[];
+  /**
+   * 题目级 rubric（规则判分标准）。有它时 grade-pipeline 用规则判定取代
+   * 让模型直接给分——换题只改这份数据，不改代码（见 shared/grading-rubric）。
+   */
+  rubric?: import('@shared/grading-rubric').Rubric;
   /** 学科（可选，进 AI 提示词帮助措辞） */
   subject?: string;
 }

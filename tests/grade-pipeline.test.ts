@@ -218,3 +218,56 @@ describe('buildScoreLine —— 成绩行回填', () => {
     expect(line.startsWith('"张,三",')).toBe(true);
   });
 });
+
+describe('rubric 规则判分（合流：shared/grading-rubric → 生产流水线）', () => {
+  const withRubric: PaperQuestion[] = [
+    {
+      questionId: 'R1',
+      type: 'essay',
+      fullScore: 6,
+      rubric: {
+        questionId: 'R1',
+        version: 1,
+        blankFullScore: 2,
+        blanks: {
+          a: { type: 'fill', answer: '免疫防御' },
+          b: { type: 'fill', answer: '正', acceptable: ['正相关'] },
+          c: { type: 'fill', answer: '肠道隐窝深度', forbidden: ['5-HT含量'] },
+        },
+      },
+    },
+  ];
+
+  function resultWithTranscripts(score: number, transcripts: Record<string, string>): GradeResult {
+    return { ...aiResult(score), transcripts };
+  }
+
+  it('有 rubric + 转写时按规则判分，模型分只作对照', () => {
+    // 模型给 2 分（只命中 1 空），规则看出 3 空全对 → 采信 6 分并标复核
+    const ai = new Map<string, GradeResult>([
+      ['R1', resultWithTranscripts(2, { a: '免疫防御', b: '正相关', c: '肠道隐窝深度' })],
+    ]);
+    const out = gradeSubmissionPure(submission({ R1: 'x' }), withRubric, ai, Date.now());
+    const d = out.result.details[0]!;
+    expect(d.score).toBe(6);
+    expect(d.comment).toContain('规则判定 6 分');
+    expect(d.comment).toContain('模型给 2 分');
+    expect(d.reviewRequested).toBe(true); // 不一致必须复核
+  });
+
+  it('规则与模型一致时不额外标复核', () => {
+    const ai = new Map<string, GradeResult>([
+      ['R1', resultWithTranscripts(4, { a: '免疫防御', b: '负', c: '肠道隐窝深度' })],
+    ]);
+    const out = gradeSubmissionPure(submission({ R1: 'x' }), withRubric, ai, Date.now());
+    const d = out.result.details[0]!;
+    expect(d.score).toBe(4);
+    expect(d.reviewRequested).toBe(false);
+  });
+
+  it('有 rubric 但模型没给转写 → 退回模型分（不硬判）', () => {
+    const ai = new Map<string, GradeResult>([['R1', aiResult(3)]]);
+    const out = gradeSubmissionPure(submission({ R1: 'x' }), withRubric, ai, Date.now());
+    expect(out.result.details[0]!.score).toBe(3);
+  });
+});

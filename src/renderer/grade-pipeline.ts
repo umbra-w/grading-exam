@@ -22,6 +22,7 @@
  *    + 强制复核），绝不拿 0 分冒充评分结果。
  */
 import { compareObjective, toDetailFields } from '@shared/objective';
+import { judgeQuestion } from '@shared/grading-rubric';
 import type { ObjectiveResult } from '@shared/objective';
 import type {
   GradeResult,
@@ -222,6 +223,35 @@ export function gradeSubmissionPure(
       continue;
     }
 
+    // 规则优先：有 rubric 且模型给了逐空转写时，用规则判定取代模型总分。
+    // 模型分只作为对照写进 comment —— 两者不一致本身就是复核线索，
+    // 直接采信模型分等于把「等价表述判错」的系统性误差带进成绩。
+    const rubricQ = questions[item.index - 1]!;
+    if (rubricQ.rubric && grade.transcripts) {
+      const judged = judgeQuestion(rubricQ.rubric, grade.transcripts);
+      const hitIds = judged.judgments
+        .filter((j) => j.hit && j.matchedBy !== 'essay:needs-ai')
+        .map((j) => j.blankId);
+      const missIds = judged.judgments
+        .filter((j) => !j.hit && j.matchedBy !== 'essay:needs-ai')
+        .map((j) => j.blankId);
+      const needsAi = judged.judgments.some((j) => j.matchedBy === 'essay:needs-ai');
+      const disagree = Math.abs(judged.score - grade.score) > 1e-9;
+      details.push({
+        ...base,
+        score: judged.score,
+        comment: disagree
+          ? '规则判定 ' + judged.score + ' 分（模型给 ' + grade.score + ' 分，已按规则采信；差异需复核）'
+          : '规则判定 ' + judged.score + ' 分',
+        hitPoints: hitIds,
+        missedPoints: missIds,
+        local: true,
+        confidence: needsAi ? 0.5 : 0.95,
+        reviewRequested: disagree || needsAi || grade.reviewRequested,
+      });
+      if (disagree || needsAi) reviewCount.push(item.questionId);
+      continue;
+    }
     details.push({
       ...base,
       score: grade.score,
