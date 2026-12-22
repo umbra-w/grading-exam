@@ -176,6 +176,18 @@ impl GradingApp {
         }
         app.exam.refresh_from(&app.db);
         app.review.refresh_from(&app.db);
+        // 恢复提交账本与停机状态：上次点击提交后结果不明的，重启后仍保持停机，直到人工放行。
+        let halted = app.db.guard_halted;
+        app.browser.guard = crate::core::submit_guard::TransactionalSubmitGuard::restore(app.db.submit_wal.clone(), halted);
+        if halted {
+            app.browser.guard_halted_text = "上次点击提交后未能确认是否换卷（提交结果不明），程序已停机。请先到平台确认这份是否已提交，再人工放行。".to_string();
+            app.logs.push_back(LogEntry {
+                ts: now_ms(),
+                level: LogLevel::Warn,
+                message: "提交闸门处于停机状态：上次提交结果不明。到平台确认后再点「人工确认后放行」".into(),
+                depth: None,
+            });
+        }
         app
     }
 

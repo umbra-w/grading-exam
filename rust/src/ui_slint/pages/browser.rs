@@ -8,7 +8,7 @@
 use super::super::{fmt_num, generated, notice, SharedState, AppWin};
 use crate::model::*;
 use crate::services::browser::BrowserCommand;
-use crate::ui::panels::browser::{self as logic, PendingFill, ShotPurpose, Stage};
+use crate::ui::panels::browser::{self as logic, ShotPurpose, Stage};
 use crate::ui::GradingApp;
 use slint::{ComponentHandle, Global, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
@@ -322,7 +322,9 @@ fn refresh(ui: &AppWin, app: &GradingApp) {
         (None, None) => p.set_has_readback(false),
     }
     p.set_can_fill(b.open && !b.ai_busy && b.stage == Stage::Idle && !b.awaiting_fill && picks.contains_key(&PickKind::ScoreInput));
-    p.set_can_submit(b.open && b.stage == Stage::Idle && !b.loop_active && b.confirm_steady.is_none());
+    p.set_can_submit(logic::can_request_submit(app));
+    p.set_guard_halted(b.guard.is_halted());
+    p.set_guard_text(b.guard_halted_text.clone().into());
 
     // ── 确认弹层
     p.set_confirm_top(b.confirm_top);
@@ -393,7 +395,7 @@ fn can_start(app: &GradingApp) -> bool {
     let busy = b.ai_busy || b.loop_active || b.stage != Stage::Idle || b.connecting;
     let has_picks = picks.contains_key(&PickKind::QuestionRegion) && picks.contains_key(&PickKind::ScoreInput);
     let needs_submit = matches!(b.mode, GradingMode::Steady | GradingMode::Top);
-    b.open && !busy && ai_ready && has_picks && (!needs_submit || picks.contains_key(&PickKind::SubmitButton))
+    b.open && !busy && ai_ready && has_picks && !b.guard.is_halted() && (!needs_submit || picks.contains_key(&PickKind::SubmitButton))
 }
 
 /// 不能开始时，告诉用户最先卡在哪一条。
@@ -403,6 +405,9 @@ fn start_hint(app: &GradingApp) -> String {
     let ai_ready = !app.db.settings.ai.base_url.trim().is_empty() && !app.db.settings.ai.model.trim().is_empty();
     if !ai_ready {
         return "请先在「设置」里配置 AI 接口地址与模型".into();
+    }
+    if b.guard.is_halted() {
+        return "提交闸门处于停机状态：请先确认平台侧是否已收到上一次提交，再点页面上方的「人工确认后放行」".into();
     }
     if b.connecting {
         return "正在打开阅卷页面…".into();
@@ -427,10 +432,7 @@ fn start_hint(app: &GradingApp) -> String {
 
 /// 开始一轮：`looping` 为真是连续阅卷，否则只批阅当前这份。
 fn begin_run(app: &mut GradingApp, looping: bool) {
-    app.browser.loop_active = looping;
-    app.browser.handled = 0;
-    app.browser.prev_shot_hash.clear();
-    logic::send_capture(app, ShotPurpose::Cycle);
+    logic::start_cycle(app, looping);
 }
 
 /// 把最新截图解码成 Slint 图像。同一张截图只解码一次；解码失败时界面如实写明不能预览。
@@ -687,33 +689,22 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
 
     // ── 手动填分
     action!(ui, state, on_fill_clicked, ui, app, {
-        {
-            let b = &mut app.browser;
-            if !(b.open && !b.ai_busy && b.stage == Stage::Idle && !b.awaiting_fill) {
-                return;
-            }
-            b.score_input_text = page(&ui).get_manual_score_text().trim().to_string();
-            if b.score_input_text.is_empty() {
-                notice(&ui, "请先在「手动填分」里填写要填入的分数", true);
-                return;
-            }
-            let Some(sel) = b.snapshot.picks.get(&PickKind::ScoreInput).and_then(|p| p.selector.clone()) else {
-                notice(&ui, "尚未拾取分数输入框", true);
-                return;
-            };
-            let text = b.score_input_text.clone();
-            b.pending_fill = Some(PendingFill { score_text: text.clone(), decision: None, manual: true });
-            b.awaiting_fill = true;
-            b.handle.as_ref().map(|h| h.send(BrowserCommand::FillScore { selector: sel, text }));
+        app.browser.score_input_text = page(&ui).get_manual_score_text().trim().to_string();
+        if let Err(e) = logic::start_manual_fill(app) {
+            notice(&ui, e, true);
         }
-        logic::set_status(app, Stage::Filling);
     });
     action!(ui, state, on_submit_clicked, ui, app, {
-        let b = &app.browser;
-        if !(b.open && b.stage == Stage::Idle && !b.loop_active && b.confirm_steady.is_none()) {
-            return;
+        if logic::can_request_submit(app) {
+            app.browser.confirm_steady = Some(None);
+        } else if app.browser.guard.is_halted() {
+            notice(&ui, "提交闸门处于停机状态：请先确认平台侧状态，再点「人工确认后放行」", true);
+        } else {
+            notice(&ui, "尚未完成本份卷子的填分与回读校验，不能提交。请先点「填入分数输入框」并通过失焦回读。", true);
         }
-        app.browser.confirm_steady = Some(None);
+    });
+    action!(ui, state, on_release_halt_clicked, ui, app, {
+        logic::release_guard_halt(app);
     });
 
     // ── 确认弹层（处理逻辑与 egui 版 show_dialogs 一致）
@@ -733,15 +724,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
         if app.browser.confirm_steady.is_none() {
             return;
         }
-        app.browser.confirm_steady = None;
-        if let Some(sel) = app.browser.snapshot.picks.get(&PickKind::SubmitButton).and_then(|p| p.selector.clone()) {
-            app.browser.awaiting_submit = true;
-            logic::set_status(app, Stage::Submitting);
-            app.browser.handle.as_ref().map(|h| h.send(BrowserCommand::ClickSelector(sel)));
-        } else {
-            app.log(LogLevel::Error, "尚未拾取提交按钮");
-            notice(&ui, "尚未拾取提交按钮", true);
-        }
+        logic::request_submit(app);
     });
     action!(ui, state, on_confirm_steady_cancel, ui, app, {
         if app.browser.confirm_steady.is_none() {

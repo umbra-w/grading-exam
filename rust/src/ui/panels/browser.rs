@@ -2,6 +2,8 @@
 //! 驱动系统 Chrome/Edge + 原生 CDP；相对 Electron 版是简化流程（安全闸门、OOPIF 拾取、平台改版检测未移植），界面如实标注。
 
 use crate::model::*;
+use crate::core::geometry::{FillVerdict, classify_error, verify_filled_value};
+use crate::core::submit_guard::{GuardProbe, GuardState, TransactionalSubmitGuard};
 use crate::services::ai;
 use crate::services::browser::{BrowserCommand, BrowserEvent, BrowserHandle};
 use crate::ui::theme::{self, Palette};
@@ -37,6 +39,7 @@ pub struct AiDecision {
     pub grade: GradeResult,
 }
 
+#[derive(Clone)]
 pub struct PendingFill {
     pub(crate) score_text: String,
     pub(crate) decision: Option<AiDecision>,
@@ -47,6 +50,45 @@ pub struct PendingFill {
 pub enum ShotPurpose {
     Manual,
     Cycle,
+    /// 填分前重新截图，核对卷面没有变化
+    VerifyBeforeFill,
+    /// 提交前重新截图，核对卷面没有变化
+    VerifyBeforeSubmit,
+    /// 点击提交后，用两次采样确认换到了新卷
+    NextSample,
+    /// 手动填分前先截一张，给当前卷上锁
+    ManualArm,
+}
+
+/// 提交闸门流程中正在等待的浏览器回复。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum GuardStep {
+    #[default]
+    None,
+    /// 已发出 elementFromPoint 预检
+    ProbeFill,
+    /// 已发出失焦回读
+    Readback,
+    /// 已发出提交按钮状态查询
+    ProbeSubmit,
+    /// 已发出提交点击
+    ClickSent,
+    /// 等待下一份卷的第一次采样
+    WaitNextFirst,
+    /// 等待下一份卷的第二次采样
+    WaitNextSecond,
+}
+
+/// 需要按「操作间隔」延后执行的动作。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Deferred {
+    VerifyBeforeFill,
+    ProbeFill,
+    Fill,
+    VerifyBeforeSubmit,
+    QueryButton,
+    ClickSubmit,
+    NextSample,
 }
 
 pub struct BrowserState {
@@ -87,6 +129,25 @@ pub struct BrowserState {
     pub shot_purpose: ShotPurpose,
     /// 最近一次「整个视口」截图及其 CSS 尺寸，供新界面的「在截图上点选坐标」使用。
     pub page_shot: Option<PageShot>,
+    /// 提交闸门：卷面上锁、派发前预检、失焦回读、预写账本、换卷确认。
+    pub guard: TransactionalSubmitGuard,
+    pub guard_step: GuardStep,
+    /// 当前卷的内容指纹（上锁时写入）
+    pub guard_token: String,
+    /// 失焦后回读到的值
+    pub guard_settled: Option<String>,
+    /// 本次填分期望的分数文本
+    pub guard_expected: String,
+    /// 停机原因（给界面看）
+    pub guard_halted_text: String,
+    /// 待按操作间隔执行的动作
+    pub deferred: Option<Deferred>,
+    /// 上一次浏览器动作的时间（操作间隔从这里起算）
+    pub last_action_at: Option<Instant>,
+    /// 换卷确认时的第一次采样指纹
+    pub next_sample: Option<String>,
+    /// 点击提交后等待确认换卷的截止时间
+    pub wait_next_deadline: Option<Instant>,
 }
 
 /// 视口截图与它的 CSS 尺寸。截图是设备像素，尺寸是 CSS 像素，两者之比即 devicePixelRatio。
@@ -137,6 +198,16 @@ impl BrowserState {
             last_error: None,
             shot_purpose: ShotPurpose::Manual,
             page_shot: None,
+            guard: TransactionalSubmitGuard::new(),
+            guard_step: GuardStep::None,
+            guard_token: String::new(),
+            guard_settled: None,
+            guard_expected: String::new(),
+            guard_halted_text: String::new(),
+            deferred: None,
+            last_action_at: None,
+            next_sample: None,
+            wait_next_deadline: None,
         }
     }
 }
@@ -190,11 +261,302 @@ pub(crate) fn stop_auto(app: &mut GradingApp, reason: &str) {
     app.browser.loop_active = false;
     app.browser.stage = Stage::Idle;
     app.browser.next_action_at = None;
+    app.browser.deferred = None;
+    app.browser.guard_step = GuardStep::None;
+    app.browser.wait_next_deadline = None;
     app.browser.confirm_steady = None;
     app.browser.pending_fill = None;
     app.browser.awaiting_fill = false;
     app.browser.awaiting_submit = false;
     app.log(LogLevel::Warn, format!("连续阅卷停止：{reason}"));
+}
+
+/// 卷面内容指纹：对解码后的像素算 SHA-256，同一张图不同编码也得到同一个令牌。
+/// 用内容而不是 URL 作为卷面身份，因为 URL 会随填分而变，不能代表"哪一份卷"。
+pub fn content_token(b64: &str) -> String {
+    use base64::Engine;
+    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+        if let Ok(img) = image::load_from_memory(&bytes) {
+            let rgba = img.to_rgba8();
+            let mut h = Sha256::new();
+            h.update(rgba.width().to_le_bytes());
+            h.update(rgba.height().to_le_bytes());
+            h.update(rgba.as_raw());
+            return format!("{:x}", h.finalize())[..16].to_string();
+        }
+    }
+    shot_hash(b64)
+}
+
+/// 提交结果不明：停机，写盘，重启后仍保持停机，直到人工确认后放行。绝不自动重试。
+fn enter_unknown_halt(app: &mut GradingApp, reason: &str) {
+    stop_auto(app, reason);
+    app.browser.guard_halted_text = reason.to_string();
+    app.browser.last_error = Some(format!("提交结果不明：{reason}。已停机，不会重试；请到平台确认这份是否已经提交，再决定是否放行。"));
+    app.db.guard_halted = true;
+    app.persist();
+    app.log(LogLevel::Error, format!("提交闸门停机：{reason}"));
+    app.toast(false, format!("提交结果不明，已停机：{reason}"));
+}
+
+/// 人工确认平台状态后放行停机。已提交过的卷面仍留在账本里，不会被再次提交。
+pub fn release_guard_halt(app: &mut GradingApp) {
+    let d = app.browser.guard.release_halt(None);
+    if d.ok {
+        app.browser.guard_halted_text.clear();
+        app.db.guard_halted = false;
+        app.persist();
+        app.browser.stage = Stage::Idle;
+        app.browser.loop_active = false;
+        app.log(LogLevel::Ok, "已人工确认平台状态，提交闸门放行（已提交过的卷面仍不会再提交）");
+    } else {
+        app.log(LogLevel::Warn, format!("放行失败：{}", d.detail.unwrap_or_default()));
+    }
+}
+
+/// 按「操作间隔」排定下一步浏览器动作。距上一次动作不足间隔时延后执行。
+pub(crate) fn schedule(app: &mut GradingApp, d: Deferred) {
+    let now = Instant::now();
+    let due = match app.browser.last_action_at {
+        Some(t) if app.browser.throttle_ms > 0 => t + Duration::from_millis(app.browser.throttle_ms),
+        _ => now,
+    };
+    if due > now {
+        app.browser.deferred = Some(d);
+        app.browser.next_action_at = Some(due);
+    } else {
+        execute_deferred(app, d);
+    }
+}
+
+fn execute_deferred(app: &mut GradingApp, d: Deferred) {
+    app.browser.last_action_at = Some(Instant::now());
+    match d {
+        Deferred::VerifyBeforeFill => {
+            app.browser.stage = Stage::Filling;
+            send_capture(app, ShotPurpose::VerifyBeforeFill);
+        }
+        Deferred::ProbeFill => {
+            let Some(score) = app.browser.snapshot.picks.get(&PickKind::ScoreInput).cloned() else {
+                stop_auto(app, "尚未拾取分数输入框，无法填分");
+                return;
+            };
+            let submit = app.browser.snapshot.picks.get(&PickKind::SubmitButton).cloned();
+            let (sub_sel, sub_x, sub_y) = match &submit {
+                Some(s) => (s.selector.clone(), s.top_x, s.top_y),
+                None => (None, -1.0, -1.0),
+            };
+            app.browser.guard_step = GuardStep::ProbeFill;
+            if let Some(h) = &app.browser.handle {
+                h.send(BrowserCommand::ProbePoint {
+                    selector: score.selector.clone(),
+                    x: score.top_x,
+                    y: score.top_y,
+                    submit_selector: sub_sel,
+                    submit_x: sub_x,
+                    submit_y: sub_y,
+                });
+            }
+        }
+        Deferred::Fill => {
+            let Some(pf) = app.browser.pending_fill.clone() else {
+                stop_auto(app, "没有待填的分数");
+                return;
+            };
+            let Some(pick) = app.browser.snapshot.picks.get(&PickKind::ScoreInput).cloned() else {
+                stop_auto(app, "尚未拾取分数输入框，无法填分");
+                return;
+            };
+            app.browser.awaiting_fill = true;
+            send_fill(app, &pick, pf.score_text);
+        }
+        Deferred::VerifyBeforeSubmit => {
+            app.browser.stage = Stage::Submitting;
+            send_capture(app, ShotPurpose::VerifyBeforeSubmit);
+        }
+        Deferred::QueryButton => {
+            let Some(pick) = app.browser.snapshot.picks.get(&PickKind::SubmitButton).cloned() else {
+                stop_auto(app, "尚未拾取提交按钮");
+                return;
+            };
+            app.browser.guard_step = GuardStep::ProbeSubmit;
+            if let Some(h) = &app.browser.handle {
+                h.send(BrowserCommand::ButtonState { selector: pick.selector.clone(), x: pick.top_x, y: pick.top_y });
+            }
+        }
+        Deferred::ClickSubmit => {
+            let Some(pick) = app.browser.snapshot.picks.get(&PickKind::SubmitButton).cloned() else {
+                enter_unknown_halt(app, "提交已授权但找不到提交按钮");
+                return;
+            };
+            app.browser.awaiting_submit = true;
+            app.browser.guard_step = GuardStep::ClickSent;
+            app.browser.stage = Stage::Submitting;
+            send_click(app, &pick);
+        }
+        Deferred::NextSample => {
+            send_capture(app, ShotPurpose::NextSample);
+        }
+    }
+}
+
+/// 点击提交之后：连续两次采样一致、且确实换成了新的卷面，才确认提交成功。
+/// 采不到新卷（超时、一直没变、一直在变）一律停机等人工确认，绝不补点第二下。
+fn handle_next_sample(app: &mut GradingApp, b64: &str) {
+    let token = content_token(b64);
+    if let Some(dl) = app.browser.wait_next_deadline {
+        if Instant::now() >= dl {
+            enter_unknown_halt(app, "点击提交后在设定的等待时间内没有确认换到新的答卷（提交结果不明，已停机）");
+            return;
+        }
+    }
+    match app.browser.guard_step {
+        GuardStep::WaitNextFirst => {
+            app.browser.next_sample = Some(token);
+            app.browser.guard_step = GuardStep::WaitNextSecond;
+            // 第二次采样稍后再做，给页面留出渲染时间；两次之间至少隔 400ms
+            let delay = app.browser.throttle_ms.max(400);
+            app.browser.deferred = Some(Deferred::NextSample);
+            app.browser.next_action_at = Some(Instant::now() + Duration::from_millis(delay));
+        }
+        GuardStep::WaitNextSecond => {
+            let first = app.browser.next_sample.take().unwrap_or_default();
+            if first != token {
+                app.browser.wait_attempts += 1;
+                app.browser.guard_step = GuardStep::WaitNextFirst;
+                let delay = app.browser.throttle_ms.max(500);
+                app.browser.deferred = Some(Deferred::NextSample);
+                app.browser.next_action_at = Some(Instant::now() + Duration::from_millis(delay));
+                app.log(LogLevel::Info, "下一份答卷还在加载（两次截图不一致），继续等待…");
+                return;
+            }
+            let submitted: std::collections::BTreeSet<String> = app.db.submit_wal.iter().cloned().collect();
+            let stable = TransactionalSubmitGuard::check_next_paper_stable(Some(&first), Some(&token), &submitted);
+            let settled = app.browser.guard.settle_after_submit(Some(&token));
+            if settled != GuardState::ConfirmedNext {
+                enter_unknown_halt(app, "点击提交后页面仍停留在同一份答卷，无法确认平台是否已受理提交（结果不明，已停机）");
+                return;
+            }
+            app.browser.guard_step = GuardStep::None;
+            app.browser.wait_next_deadline = None;
+            if !stable.ok {
+                // 换到了新卷，但这张新卷的指纹已经在已提交账本里：不再处理它
+                let detail = stable.detail.unwrap_or_else(|| "下一份卷无法确认".into());
+                app.log(LogLevel::Warn, &detail);
+                stop_auto(app, &detail);
+                return;
+            }
+            app.log(LogLevel::Ok, "换卷确认：连续两次采样一致，且是一份新的答卷");
+            if !app.browser.loop_active {
+                app.browser.stage = Stage::Idle;
+                return;
+            }
+            app.browser.handled += 1;
+            let max = app.browser.max_papers;
+            if max > 0 && app.browser.handled >= max {
+                app.log(LogLevel::Ok, format!("已处理 {} 份，达到设定上限", app.browser.handled));
+                app.browser.loop_active = false;
+                app.browser.stage = Stage::Idle;
+                return;
+            }
+            // 处理下一份：给新卷上锁，再评分
+            let d = app.browser.guard.arm_paper(&token);
+            if !d.ok {
+                let msg = d.detail.unwrap_or_else(|| "提交闸门拒绝了下一份卷".into());
+                app.browser.last_error = Some(msg.clone());
+                stop_auto(app, &msg);
+                return;
+            }
+            app.browser.guard_token = token.clone();
+            app.browser.prev_shot_hash = token;
+            app.browser.guard_settled = None;
+            app.browser.guard_expected.clear();
+            app.browser.verify_result = None;
+            app.browser.pending_fill = None;
+            app.browser.last_error = None;
+            app.log(LogLevel::Info, format!("开始处理下一份答卷（已提交 {} 份）", app.browser.handled));
+            start_ai_for_shot(app);
+        }
+        _ => {}
+    }
+}
+
+/// 手动填分：先截图给当前卷上锁，再走与自动流程相同的预检、填分、失焦回读。
+pub(crate) fn start_manual_fill(app: &mut GradingApp) -> Result<(), String> {
+    let b = &mut app.browser;
+    if !b.open {
+        return Err("浏览器尚未打开".into());
+    }
+    if b.loop_active || b.ai_busy || b.stage != Stage::Idle || b.awaiting_fill {
+        return Err("有正在进行的操作，请等它结束后再试".into());
+    }
+    let text = b.score_input_text.trim().to_string();
+    if text.is_empty() {
+        return Err("请先在「手动填分」里填写要填入的分数".into());
+    }
+    if b.snapshot.picks.get(&PickKind::ScoreInput).is_none() {
+        return Err("尚未拾取分数输入框".into());
+    }
+    b.pending_fill = Some(PendingFill { score_text: text.clone(), decision: None, manual: true });
+    b.guard_expected = text;
+    b.guard_settled = None;
+    b.verify_result = None;
+    b.last_readback = None;
+    b.last_error = None;
+    b.stage = Stage::Filling;
+    send_capture(app, ShotPurpose::ManualArm);
+    Ok(())
+}
+
+/// 是否已经具备提交的前提：本份卷已上锁、填分后失焦回读已通过。
+pub(crate) fn can_request_submit(app: &GradingApp) -> bool {
+    app.browser.open
+        && app.browser.stage == Stage::Idle
+        && !app.browser.loop_active
+        && app.browser.confirm_steady.is_none()
+        && app.browser.guard.state() == GuardState::Armed
+        && app.browser.guard_settled.is_some()
+        && !app.browser.guard_expected.is_empty()
+}
+
+/// 用户（在稳健模式确认弹窗里，或手动点「提交…」后）同意提交。
+/// 通过闸门核对、先写账本再点击；任何一项不满足都不会点击。
+pub fn request_submit(app: &mut GradingApp) {
+    app.browser.confirm_steady = None;
+    if app.browser.guard.is_halted() {
+        let msg = "提交闸门处于停机状态：请先确认平台侧是否已收到上一次提交，再点「人工确认后放行」。".to_string();
+        app.browser.last_error = Some(msg.clone());
+        app.log(LogLevel::Warn, msg.clone());
+        app.toast(false, msg);
+        app.browser.stage = Stage::Idle;
+        return;
+    }
+    if app.browser.guard.state() != GuardState::Armed || app.browser.guard_settled.is_none() || app.browser.guard_expected.is_empty() {
+        let msg = "尚未完成本份卷子的填分与回读校验，不能提交。请先点「填入分数输入框」并等待回读一致。".to_string();
+        app.browser.last_error = Some(msg.clone());
+        app.log(LogLevel::Warn, msg.clone());
+        app.toast(false, msg);
+        app.browser.stage = Stage::Idle;
+        return;
+    }
+    if app.browser.snapshot.picks.get(&PickKind::SubmitButton).is_none() {
+        let msg = "尚未拾取提交按钮，无法提交".to_string();
+        app.browser.last_error = Some(msg.clone());
+        app.log(LogLevel::Warn, msg.clone());
+        app.browser.stage = Stage::Idle;
+        return;
+    }
+    app.browser.stage = Stage::Submitting;
+    schedule(app, Deferred::VerifyBeforeSubmit);
+}
+
+/// 开始一轮（`looping = true` 为连续阅卷，`false` 为只批当前这份）：
+/// 清空计数，然后截取题目区域。
+pub fn start_cycle(app: &mut GradingApp, looping: bool) {
+    app.browser.loop_active = looping;
+    app.browser.handled = 0;
+    app.browser.prev_shot_hash.clear();
+    send_capture(app, ShotPurpose::Cycle);
 }
 
 pub(crate) fn send_capture(app: &mut GradingApp, purpose: ShotPurpose) {
@@ -209,7 +571,7 @@ pub(crate) fn send_capture(app: &mut GradingApp, purpose: ShotPurpose) {
     if purpose == ShotPurpose::Cycle {
         set_status(app, Stage::Capturing);
     }
-    if clip.is_none() {
+    if clip.is_none() && matches!(purpose, ShotPurpose::Cycle | ShotPurpose::Manual) {
         app.log(LogLevel::Warn, "尚未拾取有效的题目区域，将截取整页（也可以先拾取题目区域）");
     }
     if let Some(handle) = &app.browser.handle {
@@ -298,22 +660,16 @@ fn apply_grade(app: &mut GradingApp, r: AICallResult) {
             app.browser.loop_active = false;
         }
         _ => {
-            let Some(pick) = app.browser.snapshot.picks.get(&PickKind::ScoreInput).cloned() else {
-                let msg = "尚未拾取分数输入框，无法填分";
-                app.log(LogLevel::Error, msg);
-                app.browser.last_error = Some(msg.into());
-                stop_auto(app, msg);
-                return;
-            };
             let text = format_score(grade.score);
             app.browser.pending_fill = Some(PendingFill { score_text: text.clone(), decision: Some(decision), manual: false });
-            app.browser.awaiting_fill = true;
-            app.browser.awaiting_submit = false;
+            app.browser.guard_expected = text;
+            app.browser.guard_settled = None;
             app.browser.verify_result = None;
+            app.browser.last_readback = None;
+            app.browser.last_error = None;
             set_status(app, Stage::Filling);
-            if let Some(handle) = &app.browser.handle {
-                send_fill(app, &pick, text);
-            }
+            // 闸门流程：先核对卷面没有变化（重新截图比对指纹），再做填分前预检
+            schedule(app, Deferred::VerifyBeforeFill);
         }
     }
 }
@@ -373,7 +729,10 @@ pub fn poll(app: &mut GradingApp) {
                 if !ok {
                     let msg = error.unwrap_or_else(|| "截图失败".into());
                     app.log(LogLevel::Error, format!("题目截图失败：{msg}"));
-                    if app.browser.shot_purpose == ShotPurpose::Cycle {
+                    let after_submit = app.browser.guard.state() == GuardState::SubmitDispatched;
+                    if after_submit {
+                        enter_unknown_halt(app, &format!("点击提交后截图失败，无法确认是否换卷：{msg}"));
+                    } else if app.browser.shot_purpose != ShotPurpose::Manual {
                         stop_auto(app, &msg);
                     }
                     continue;
@@ -389,98 +748,273 @@ pub fn poll(app: &mut GradingApp) {
                         app.browser.shot_texture = Some(app.ctx.load_texture("browser-question-shot", color, egui::TextureOptions::LINEAR));
                     }
                 }
-                if app.browser.shot_purpose == ShotPurpose::Cycle {
-                    let hash = shot_hash(&b64);
-                    let is_next = !app.browser.prev_shot_hash.is_empty();
-                    if is_next && hash == app.browser.prev_shot_hash {
-                        app.browser.wait_attempts += 1;
-                        if app.browser.wait_attempts < 20 {
-                            app.browser.stage = Stage::WaitingNext;
-                            app.browser.next_action_at = Some(Instant::now() + Duration::from_millis(700));
-                            app.log(LogLevel::Info, "页面题目未变化，继续等待下一份答卷…");
-                        } else {
-                            stop_auto(app, "等待超时：未检测到新的答卷");
+                match app.browser.shot_purpose {
+                    ShotPurpose::Manual => {}
+                    ShotPurpose::Cycle => {
+                        // 闸门1：给当前卷上锁。令牌是截图内容指纹，不是 URL。
+                        let token = content_token(&b64);
+                        let d = app.browser.guard.arm_paper(&token);
+                        if !d.ok {
+                            let msg = d.detail.clone().unwrap_or_else(|| "提交闸门拒绝了当前卷".into());
+                            app.browser.last_error = Some(msg.clone());
+                            if app.browser.guard.is_halted() {
+                                app.browser.guard_halted_text = msg.clone();
+                            }
+                            stop_auto(app, &msg);
+                            app.toast(false, msg);
+                            continue;
                         }
-                        continue;
+                        app.browser.guard_token = token.clone();
+                        app.browser.prev_shot_hash = token.clone();
+                        app.browser.guard_settled = None;
+                        app.browser.guard_expected.clear();
+                        app.browser.guard_step = GuardStep::None;
+                        app.browser.verify_result = None;
+                        app.browser.pending_fill = None;
+                        app.browser.last_error = None;
+                        app.log(LogLevel::Info, format!("已给当前卷上锁（卷面指纹 {token}）"));
+                        start_ai_for_shot(app);
                     }
-                    app.browser.prev_shot_hash = hash;
-                    app.browser.wait_attempts = 0;
-                    start_ai_for_shot(app);
+                    ShotPurpose::ManualArm => {
+                        // 手动填分：刚截的这张就是当前卷，直接上锁后进入预检
+                        let token = content_token(&b64);
+                        let d = app.browser.guard.arm_paper(&token);
+                        if !d.ok {
+                            let msg = d.detail.clone().unwrap_or_else(|| "提交闸门拒绝了当前卷".into());
+                            app.browser.last_error = Some(msg.clone());
+                            if app.browser.guard.is_halted() {
+                                app.browser.guard_halted_text = msg.clone();
+                            }
+                            stop_auto(app, &msg);
+                            app.toast(false, msg);
+                            continue;
+                        }
+                        app.browser.guard_token = token.clone();
+                        app.browser.prev_shot_hash = token;
+                        app.browser.guard_settled = None;
+                        app.browser.guard_step = GuardStep::None;
+                        schedule(app, Deferred::ProbeFill);
+                    }
+                    ShotPurpose::VerifyBeforeFill => {
+                        // 闸门1复核：AI 评分期间页面可能被后台刷新/翻页，填分前必须还是同一张卷
+                        let token = content_token(&b64);
+                        if token != app.browser.guard_token {
+                            let msg = "填分前发现卷面已变（后台刷新或已翻页），已阻止填分并停止。请核对后重试。".to_string();
+                            let c = classify_error("PAPER_SWAPPED_BEFORE_FILL");
+                            app.browser.verify_result = Some((false, format!("卷面指纹不一致（{}）", c.kind.as_str())));
+                            app.browser.last_error = Some(msg.clone());
+                            app.log(LogLevel::Error, msg.clone());
+                            stop_auto(app, &msg);
+                            app.toast(false, msg);
+                            continue;
+                        }
+                        schedule(app, Deferred::ProbeFill);
+                    }
+                    ShotPurpose::VerifyBeforeSubmit => {
+                        let token = content_token(&b64);
+                        if token != app.browser.guard_token {
+                            let msg = "提交前发现卷面已变，已阻止提交。请核对后重新开始。".to_string();
+                            app.browser.verify_result = Some((false, "卷面指纹不一致，已阻止提交".into()));
+                            app.browser.last_error = Some(msg.clone());
+                            app.log(LogLevel::Error, msg.clone());
+                            stop_auto(app, &msg);
+                            app.toast(false, msg);
+                            continue;
+                        }
+                        schedule(app, Deferred::QueryButton);
+                    }
+                    ShotPurpose::NextSample => handle_next_sample(app, &b64),
                 }
             }
             BrowserEvent::Eval { value, error } => {
                 if let Some(e) = error {
+                    let was_click = app.browser.awaiting_submit && app.browser.guard_step == GuardStep::ClickSent;
                     app.browser.last_error = Some(e.clone());
                     app.log(LogLevel::Error, format!("浏览器操作失败：{e}"));
                     app.browser.awaiting_fill = false;
                     app.browser.awaiting_submit = false;
                     app.browser.pending_fill = None;
-                    if app.browser.loop_active {
+                    if was_click {
+                        // 点击提交已经授权（账本已写）。没能确认结果就是结果不明：停机，绝不重试。
+                        enter_unknown_halt(app, &format!("点击提交后浏览器返回错误：{e}（提交结果不明）"));
+                    } else if app.browser.loop_active || app.browser.stage != Stage::Idle {
                         stop_auto(app, &e);
                     } else {
                         set_status(app, Stage::Idle);
+                        app.browser.guard_step = GuardStep::None;
                     }
                     app.toast(false, e);
                     continue;
                 }
                 if app.browser.awaiting_fill {
                     app.browser.awaiting_fill = false;
-                    let readback = value.as_ref().and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    app.browser.last_readback = Some(readback.clone());
-                    let pending = app.browser.pending_fill.take();
-                    match pending {
-                        Some(pf) => {
-                            let want = pf.score_text.trim().to_string();
-                            let got = readback.trim().to_string();
-                            let ok = !got.is_empty() && (got == want || got.parse::<f64>().ok().zip(want.parse::<f64>().ok()).map(|(a, b)| (a - b).abs() < 1e-6).unwrap_or(false));
-                            app.browser.verify_result = Some((ok, format!("写入 {want}，回读 {got}")));
-                            if ok {
-                                app.log(LogLevel::Ok, format!("填分回读一致：{want}"));
-                                if pf.manual {
-                                    app.browser.stage = Stage::Idle;
-                                } else {
-                                    match app.browser.mode {
-                                        GradingMode::Trial => {
-                                            app.log(LogLevel::Ok, "trial 模式：已填分并回读一致，绝不提交");
-                                            app.browser.loop_active = false;
-                                            app.browser.stage = Stage::Idle;
-                                        }
-                                        GradingMode::Steady => {
-                                            app.browser.confirm_steady = Some(pf.decision);
-                                            app.browser.stage = Stage::AwaitingConfirm;
-                                        }
-                                        GradingMode::Top => {
-                                            let Some(pick) = app.browser.snapshot.picks.get(&PickKind::SubmitButton).cloned() else {
-                                                stop_auto(app, "尚未拾取提交按钮");
-                                                continue;
-                                            };
-                                            app.browser.awaiting_submit = true;
-                                            set_status(app, Stage::Submitting);
-                                            if let Some(h) = &app.browser.handle {
-                                                send_click(app, &pick);
-                                            }
-                                        }
-                                        GradingMode::Standard => {}
-                                    }
-                                }
-                            } else {
-                                let msg = format!("填分回读不一致（写入 {want}，读到 {got}）——已阻止提交");
-                                app.log(LogLevel::Error, msg.clone());
-                                app.browser.last_error = Some(msg.clone());
-                                stop_auto(app, &msg);
-                                app.toast(false, msg);
-                            }
+                    let actual = value.as_ref().and_then(|v| v.as_str()).map(|s| s.to_string());
+                    app.browser.last_readback = actual.clone();
+                    let Some(pf) = app.browser.pending_fill.clone() else {
+                        app.browser.stage = Stage::Idle;
+                        continue;
+                    };
+                    let check = verify_filled_value(&pf.score_text, actual.as_deref());
+                    app.browser.verify_result = Some((check.verdict == FillVerdict::Ok, check.message.clone()));
+                    if check.verdict != FillVerdict::Ok {
+                        let msg = format!("填分后回读未通过：{}；已阻止提交并停止。", check.message);
+                        app.log(LogLevel::Error, msg.clone());
+                        app.browser.last_error = Some(msg.clone());
+                        stop_auto(app, &msg);
+                        app.toast(false, msg);
+                        continue;
+                    }
+                    app.log(LogLevel::Ok, format!("填分立即回读一致：{}", pf.score_text));
+                    // 闸门3：失焦结算后再按选择器（或坐标处的输入框）读一次，不以 activeElement 为准
+                    if let Some(pick) = app.browser.snapshot.picks.get(&PickKind::ScoreInput).cloned() {
+                        app.browser.guard_step = GuardStep::Readback;
+                        if let Some(h) = &app.browser.handle {
+                            h.send(BrowserCommand::BlurReadback { selector: pick.selector.clone(), x: pick.top_x, y: pick.top_y });
                         }
-                        None => {
-                            app.browser.stage = Stage::Idle;
-                        }
+                    } else {
+                        stop_auto(app, "找不到分数输入框");
                     }
                 } else if app.browser.awaiting_submit {
                     app.browser.awaiting_submit = false;
-                    finish_handled(app, "已点击提交按钮（平台是否受理请人工确认）");
+                    // 点击已经发出。闸门5：只有之后确认换到新的、稳定的卷才算提交成功
+                    app.browser.guard_step = GuardStep::WaitNextFirst;
+                    app.browser.next_sample = None;
+                    app.browser.wait_attempts = 0;
+                    app.browser.wait_next_deadline = Some(Instant::now() + Duration::from_millis(app.browser.next_timeout_ms.max(1000)));
+                    app.browser.stage = Stage::WaitingNext;
+                    app.log(LogLevel::Info, "已点击提交按钮，等待页面换到下一份答卷…");
+                    let delay = app.browser.throttle_ms.max(300);
+                    app.browser.deferred = Some(Deferred::NextSample);
+                    app.browser.next_action_at = Some(Instant::now() + Duration::from_millis(delay));
                 } else if let Some(v) = value {
-                    app.log(LogLevel::Info, format!("页面返回：{}", v));
+                    app.log(LogLevel::Info, format!("页面返回：{v}"));
                 }
+            }
+            BrowserEvent::Probe { ok, hit_tag, hit_id, hit_is_submit, error } => {
+                if app.browser.guard_step != GuardStep::ProbeFill {
+                    continue;
+                }
+                app.browser.guard_step = GuardStep::None;
+                if !ok {
+                    let msg = format!("填分前预检失败：{}", error.unwrap_or_default());
+                    app.log(LogLevel::Error, msg.clone());
+                    app.browser.last_error = Some(msg.clone());
+                    stop_auto(app, &msg);
+                    app.toast(false, msg);
+                    continue;
+                }
+                // 闸门2：elementFromPoint 命中必须是输入框，且绝不能是提交按钮
+                let probe = GuardProbe {
+                    live_paper_token: Some(app.browser.guard_token.clone()),
+                    hit_tag,
+                    hit_id,
+                    hit_is_submit_button: hit_is_submit,
+                    settled_input_value: None,
+                    submit_btn_disabled: false,
+                };
+                let d = app.browser.guard.can_click_score_input(&probe);
+                if !d.ok {
+                    let reason = d.reason.map(|r| r.as_str()).unwrap_or("");
+                    let msg = format!("填分前预检未通过（{reason}）：{}", d.detail.unwrap_or_default());
+                    app.log(LogLevel::Error, msg.clone());
+                    app.browser.last_error = Some(msg.clone());
+                    app.browser.verify_result = Some((false, msg.clone()));
+                    stop_auto(app, &msg);
+                    app.toast(false, msg);
+                    continue;
+                }
+                app.log(LogLevel::Info, "填分前预检通过：目标位置是输入框，不是提交按钮");
+                schedule(app, Deferred::Fill);
+            }
+            BrowserEvent::Readback { value, .. } => {
+                if app.browser.guard_step != GuardStep::Readback {
+                    continue;
+                }
+                app.browser.guard_step = GuardStep::None;
+                app.browser.last_readback = value.clone();
+                let expected = app.browser.guard_expected.clone();
+                // 闸门3：失焦后按精确选择器读回的值才算框架结算后的值
+                let check = verify_filled_value(&expected, value.as_deref());
+                app.browser.verify_result = Some((check.verdict == FillVerdict::Ok, check.message.clone()));
+                if check.verdict != FillVerdict::Ok {
+                    let msg = format!("失焦后回读未通过（{}）：已阻止提交并停止。", check.message);
+                    app.log(LogLevel::Error, msg.clone());
+                    app.browser.last_error = Some(msg.clone());
+                    stop_auto(app, &msg);
+                    app.toast(false, msg);
+                    continue;
+                }
+                app.browser.guard_settled = value.clone();
+                app.log(LogLevel::Ok, format!("失焦后回读一致：期望 {expected}，实际 {}", value.unwrap_or_default()));
+                let manual = app.browser.pending_fill.as_ref().map(|p| p.manual).unwrap_or(false);
+                if manual {
+                    app.browser.pending_fill = None;
+                    app.browser.stage = Stage::Idle;
+                    app.log(LogLevel::Ok, "手动填分完成并通过回读校验；提交前仍需在确认弹窗里确认");
+                    continue;
+                }
+                match app.browser.mode {
+                    GradingMode::Trial => {
+                        app.log(LogLevel::Ok, "试运行模式：已填分并完成回读校验，绝不提交");
+                        app.browser.pending_fill = None;
+                        app.browser.loop_active = false;
+                        app.browser.stage = Stage::Idle;
+                    }
+                    GradingMode::Steady => {
+                        let decision = app.browser.pending_fill.take().and_then(|p| p.decision);
+                        app.browser.confirm_steady = Some(decision);
+                        app.browser.stage = Stage::AwaitingConfirm;
+                        app.log(LogLevel::Info, "等待你确认是否提交这份分数");
+                    }
+                    GradingMode::Top => {
+                        app.browser.pending_fill = None;
+                        schedule(app, Deferred::VerifyBeforeSubmit);
+                    }
+                    GradingMode::Standard => {}
+                }
+            }
+            BrowserEvent::ButtonState { found, disabled } => {
+                if app.browser.guard_step != GuardStep::ProbeSubmit {
+                    continue;
+                }
+                app.browser.guard_step = GuardStep::None;
+                if !found {
+                    let msg = "页面上找不到提交按钮（可能已改版或换卷），已阻止提交。".to_string();
+                    app.log(LogLevel::Error, msg.clone());
+                    app.browser.last_error = Some(msg.clone());
+                    stop_auto(app, &msg);
+                    app.toast(false, msg);
+                    continue;
+                }
+                // 闸门3+4：回读一致、按钮可用、卷面未变 → 先写账本再允许点击
+                let probe = GuardProbe {
+                    live_paper_token: Some(app.browser.guard_token.clone()),
+                    submit_btn_disabled: disabled,
+                    settled_input_value: app.browser.guard_settled.clone(),
+                    ..Default::default()
+                };
+                let expected = app.browser.guard_expected.clone();
+                let d = app.browser.guard.authorize_submit_click(&expected, &probe);
+                if !d.ok {
+                    let reason = d.reason.map(|r| r.as_str()).unwrap_or("");
+                    let msg = format!("提交闸门未放行（{reason}）：{}", d.detail.unwrap_or_default());
+                    app.log(LogLevel::Error, msg.clone());
+                    app.browser.last_error = Some(msg.clone());
+                    app.browser.verify_result = Some((false, msg.clone()));
+                    stop_auto(app, &msg);
+                    app.toast(false, msg);
+                    continue;
+                }
+                // 预写账本：必须在物理点击之前落盘，否则崩溃后重跑就可能重复提交
+                let persisted: Vec<String> = app.browser.guard.take_persist();
+                for t in persisted {
+                    if !app.db.submit_wal.contains(&t) {
+                        app.db.submit_wal.push(t);
+                    }
+                }
+                app.persist();
+                app.log(LogLevel::Ok, "提交闸门放行：回读一致、按钮可用、卷面未变；已先写入账本落盘，即将点击提交");
+                schedule(app, Deferred::ClickSubmit);
             }
             BrowserEvent::Log(m) => app.log(LogLevel::Info, m),
             BrowserEvent::ViewportShot { ok, base64, vw, vh, error } => {
@@ -513,12 +1047,13 @@ pub fn poll(app: &mut GradingApp) {
         apply_grade(app, r);
     }
 
-    if app.browser.stage == Stage::WaitingNext {
-        if let Some(at) = app.browser.next_action_at {
-            if Instant::now() >= at {
-                app.browser.next_action_at = None;
-                send_capture(app, ShotPurpose::Cycle);
-            }
+    // 到点的延后动作（操作间隔已到）
+    if let Some(d) = app.browser.deferred {
+        let due = app.browser.next_action_at.is_none_or(|at| Instant::now() >= at);
+        if due {
+            app.browser.deferred = None;
+            app.browser.next_action_at = None;
+            execute_deferred(app, d);
         }
     }
     if app.browser.stage != Stage::Idle {
@@ -595,16 +1130,7 @@ pub fn show_dialogs(app: &mut GradingApp, ui: &mut egui::Ui, p: &Palette) {
                 });
             });
         if submit {
-            app.browser.confirm_steady = None;
-            if let Some(pick) = app.browser.snapshot.picks.get(&PickKind::SubmitButton).cloned() {
-                app.browser.awaiting_submit = true;
-                set_status(app, Stage::Submitting);
-                if let Some(h) = &app.browser.handle {
-                    send_click(app, &pick);
-                }
-            } else {
-                app.log(LogLevel::Error, "尚未拾取提交按钮");
-            }
+            request_submit(app);
         } else if discard {
             app.browser.confirm_steady = None;
             stop_auto(app, "用户取消提交");
@@ -954,7 +1480,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                 field_stack(&mut cols[1], &p, "每步操作间隔（毫秒）", |ui| {
                     let w = ui.available_width();
                     widgets::number_box(ui, &p, &mut app.browser.throttle_ms, w, 50.0, Some((200.0, 30_000.0)));
-                    widgets::hint(ui, &p, "适当间隔可降低被平台判为机器人的概率。");
+                    widgets::hint(ui, &p, "填分、提交、每次核对之间至少间隔这么久；适当间隔可降低被平台判为机器人的概率。");
                 });
                 field_stack(&mut cols[2], &p, "下一份等待超时（秒）", |ui| {
                     let w = ui.available_width();
@@ -962,7 +1488,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                     if widgets::number_box(ui, &p, &mut secs, w, 1.0, Some((1.0, 120.0))).changed() {
                         app.browser.next_timeout_ms = (secs * 1000.0) as u64;
                     }
-                    widgets::hint(ui, &p, "超时按\"批完了\"处理，并会如实说明是等超时结束的。");
+                    widgets::hint(ui, &p, "超时仍未确认换到新答卷，会判为“提交结果不明”并停机，不会重试。");
                 });
             });
             ui.add_space(10.0);
@@ -1079,19 +1605,12 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                     }
                     let can_fill = app.browser.open && !app.browser.ai_busy && app.browser.stage == Stage::Idle && !app.browser.awaiting_fill;
                     if widgets::secondary_button_enabled(ui, &p, "填入分数输入框", can_fill).clicked() {
-                        if let Some(pick) = app.browser.snapshot.picks.get(&PickKind::ScoreInput).cloned() {
-                            let text = app.browser.score_input_text.trim().to_string();
-                            app.browser.pending_fill = Some(PendingFill { score_text: text.clone(), decision: None, manual: true });
-                            app.browser.awaiting_fill = true;
-                            set_status(app, Stage::Filling);
-                            if let Some(h) = &app.browser.handle {
-                                send_fill(app, &pick, text);
-                            }
-                        } else {
-                            app.log(LogLevel::Warn, "尚未拾取分数输入框");
+                        if let Err(e) = start_manual_fill(app) {
+                            app.browser.last_error = Some(e.clone());
+                            app.log(LogLevel::Warn, e);
                         }
                     }
-                    let can_submit_manual = app.browser.open && app.browser.stage == Stage::Idle && !app.browser.loop_active && app.browser.confirm_steady.is_none();
+                    let can_submit_manual = can_request_submit(app);
                     if widgets::secondary_button_enabled(ui, &p, "提交…", can_submit_manual).clicked() {
                         app.browser.confirm_steady = Some(None);
                     }

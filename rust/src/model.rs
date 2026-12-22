@@ -1109,4 +1109,10 @@ pub struct PersistedDb {
     pub usage_totals: TokenUsage,
     #[serde(default)]
     pub exams: HashMap<String, ExamArchive>,
+    /// 已授权提交的卷面令牌（预写账本）。点击提交前写入，之后同一份卷面永不再提交。
+    #[serde(default)]
+    pub submit_wal: Vec<String>,
+    /// 上次运行在"点击提交后未能确认换卷"时停机，重启后仍保持停机直到人工确认放行。
+    #[serde(default)]
+    pub guard_halted: bool,
 }

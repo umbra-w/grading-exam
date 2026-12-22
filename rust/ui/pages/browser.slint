@@ -125,6 +125,11 @@ export global BrowserPage {
     callback confirm-top-cancel();
     callback confirm-steady-ok();
     callback confirm-steady-cancel();
+
+    // ── 提交闸门：点击提交后结果不明会停机，必须人工确认平台状态后放行
+    in property <bool> guard-halted: false;
+    in property <string> guard-text;
+    callback release-halt-clicked();
 }
 
 // 带色调的徽章：文字与底色随 kind 变化。
@@ -364,7 +369,35 @@ export component BrowserView inherits Rectangle {
             // ───────────────────────── 顶部说明
             NoticeBar {
                 kind: "info";
-                text: "所有自动化动作都只作用于你自己的账号。拾取配置会按平台保存并在下次打开时恢复。仍未完成：页面改版检测、原版五道提交安全闸门尚未接入操作流程；也未在真实阅卷平台上验证过。首次使用请从试运行模式开始，确认填分正确后再考虑其他模式。";
+                text: "所有自动化动作都只作用于你自己的账号。提交前会经过五道闸门：卷面指纹上锁、点击位置预检、失焦后回读、提交前先记账、换卷确认；点击提交后若无法确认是否换卷，会停机且不会重试。页面改版检测尚未接入；也未在真实阅卷平台上验证过。首次使用请从试运行模式开始。";
+            }
+            if BrowserPage.guard-halted : Rectangle {
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.danger;
+                background: Theme.danger-soft;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "⚠ 提交结果不明，已停机（不会重试）";
+                            color: Theme.danger;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Btn { label: "人工确认后放行"; danger: true; pressed => { BrowserPage.release-halt-clicked(); } }
+                    }
+                    Text {
+                        text: BrowserPage.guard-text + "请先到平台里核对这份答卷是否已经提交成功，再决定是否放行。已提交过的卷面即使在放行后也不会被再次提交。";
+                        color: Theme.danger;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
             }
 
             // ───────────────────────── 阅卷平台
@@ -585,13 +618,13 @@ export component BrowserView inherits Rectangle {
                                 label: "每步操作间隔（毫秒）";
                                 alignment: start;
                                 Input { text <=> BrowserPage.throttle-text; placeholder: "800"; }
-                                Note { text: "注意：这一项目前只保存数值，后台操作尚未按它放慢。"; }
+                                Note { text: "填分、提交、每次核对之间至少间隔这么久；每次实际等待会在该值上加少量随机抖动。"; }
                             }
                             Field {
-                                label: "批完一份后等待多久再截下一份（秒）";
+                                label: "点击提交后等待确认换卷的超时（秒）";
                                 alignment: start;
                                 Input { text <=> BrowserPage.timeout-text; placeholder: "15"; }
-                                Note { text: "之后如果连续 20 次截图都没有变化，会以「等待超时：未检测到新的答卷」结束本轮。"; }
+                                Note { text: "超时内每约半秒截一次图；连续两次截图一致且确实是新答卷才算提交成功；超时仍未确认会停机，等你到平台核对后人工放行。"; }
                             }
                         }
                     }

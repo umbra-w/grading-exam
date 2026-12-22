@@ -39,6 +39,13 @@ pub enum BrowserCommand {
     /// 按坐标点击（坐标模式的提交按钮）
     ClickAt { x: f64, y: f64 },
     PressKey(String),
+    /// 提交闸门预检：在指定点做 elementFromPoint，回报命中的标签、id、以及是否就是提交按钮。
+    /// `selector` 有值时按选择器取元素中心；否则按坐标取点。提交按钮同样可用选择器或坐标描述。
+    ProbePoint { selector: Option<String>, x: f64, y: f64, submit_selector: Option<String>, submit_x: f64, submit_y: f64 },
+    /// 填分后失焦，再按选择器（或坐标处的输入框）读回值。`value` 为 None 表示读不到。
+    BlurReadback { selector: Option<String>, x: f64, y: f64 },
+    /// 查询提交按钮是否处于禁用态。
+    ButtonState { selector: Option<String>, x: f64, y: f64 },
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +58,9 @@ pub enum BrowserEvent {
     Screenshot { ok: bool, base64: Option<String>, error: Option<String> },
     ViewportShot { ok: bool, base64: Option<String>, vw: f64, vh: f64, error: Option<String> },
     Eval { value: Option<Value>, error: Option<String> },
+    Probe { ok: bool, hit_tag: Option<String>, hit_id: Option<String>, hit_is_submit: bool, error: Option<String> },
+    Readback { value: Option<String>, found: bool },
+    ButtonState { found: bool, disabled: bool },
     Log(String),
 }
 
@@ -563,6 +573,58 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                 };
                 let _ = tx.send(BrowserEvent::Eval { value: None, error: res.err() });
             }
+            BrowserCommand::ProbePoint { selector, x, y, submit_selector, submit_x, submit_y } => {
+                let js = probe_point_js(selector.as_deref(), x, y, submit_selector.as_deref(), submit_x, submit_y);
+                let res = match session.as_mut() {
+                    Some(s) => s.client.evaluate(&js, false),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                match res {
+                    Ok(v) => {
+                        let tag = v.get("tag").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).map(|t| t.to_string());
+                        let id = v.get("id").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).map(|t| t.to_string());
+                        let is_submit = v.get("isSubmit").and_then(|t| t.as_bool()).unwrap_or(false);
+                        let _ = tx.send(BrowserEvent::Probe { ok: true, hit_tag: tag, hit_id: id, hit_is_submit: is_submit, error: None });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Probe { ok: false, hit_tag: None, hit_id: None, hit_is_submit: false, error: Some(e) });
+                    }
+                }
+            }
+            BrowserCommand::BlurReadback { selector, x, y } => {
+                let js = blur_readback_js(selector.as_deref(), x, y);
+                let res = match session.as_mut() {
+                    Some(s) => s.client.evaluate(&js, false),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                match res {
+                    Ok(v) => {
+                        let found = v.get("found").and_then(|t| t.as_bool()).unwrap_or(false);
+                        let value = if found { v.get("value").and_then(|t| t.as_str()).map(|s| s.to_string()) } else { None };
+                        let _ = tx.send(BrowserEvent::Readback { value, found });
+                    }
+                    Err(_) => {
+                        let _ = tx.send(BrowserEvent::Readback { value: None, found: false });
+                    }
+                }
+            }
+            BrowserCommand::ButtonState { selector, x, y } => {
+                let js = button_state_js(selector.as_deref(), x, y);
+                let res = match session.as_mut() {
+                    Some(s) => s.client.evaluate(&js, false),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                match res {
+                    Ok(v) => {
+                        let found = v.get("found").and_then(|t| t.as_bool()).unwrap_or(false);
+                        let disabled = v.get("disabled").and_then(|t| t.as_bool()).unwrap_or(true);
+                        let _ = tx.send(BrowserEvent::ButtonState { found, disabled });
+                    }
+                    Err(_) => {
+                        let _ = tx.send(BrowserEvent::ButtonState { found: false, disabled: true });
+                    }
+                }
+            }
         }
         let _ = tx.send(BrowserEvent::State(snapshot.clone()));
     }
@@ -574,6 +636,71 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
 
 /// URL 归一化为 profile key（origin + pathname，去掉 query/hash）。
 /// 与 Electron 版 `profileKeyForUrl` 的意图一致。
+
+/// 提交闸门「点击前预检」的页面脚本：做 elementFromPoint，回报命中的标签、id，以及是否命中提交按钮。
+/// 有选择器时按选择器取元素并回溯到可交互的祖先；否则按坐标取点。提交按钮由选择器或坐标描述。
+pub fn probe_point_js(selector: Option<&str>, x: f64, y: f64, submit_selector: Option<&str>, submit_x: f64, submit_y: f64) -> String {
+    let sel = selector.map(js_string).unwrap_or_else(|| "null".into());
+    let sub = submit_selector.map(js_string).unwrap_or_else(|| "null".into());
+    format!(
+        "(() => {{
+            let el = null;
+            if ({sel} !== null) {{ try {{ el = document.querySelector({sel}); }} catch (e) {{ el = null; }} }}
+            else {{ el = document.elementFromPoint({x}, {y}); }}
+            if (el && el.closest) {{ const a = el.closest('input,textarea,button,a,[role=\"button\"],input[type=\"submit\"],input[type=\"button\"],input[type=\"checkbox\"],input[type=\"radio\"]'); if (a) el = a; }}
+            if (!el) return {{ tag: null, id: null, isSubmit: false }};
+            let sub = null;
+            if ({sub} !== null) {{ try {{ sub = document.querySelector({sub}); }} catch (e) {{ sub = null; }} }}
+            else if ({submit_x} >= 0) {{ sub = document.elementFromPoint({submit_x}, {submit_y}); if (sub && sub.closest) sub = sub.closest('button,a,[role=\"button\"],input[type=\"submit\"],input[type=\"button\"]') || sub; }}
+            const isSubmit = !!sub && (el === sub || sub.contains(el) || el.contains(sub));
+            return {{ tag: (el.tagName || '').toLowerCase(), id: el.id || null, isSubmit: isSubmit }};
+        }})()"
+    )
+}
+
+/// 提交闸门「失焦后回读」的页面脚本：找到输入框，失焦让它结算，再读它的值。
+pub fn blur_readback_js(selector: Option<&str>, x: f64, y: f64) -> String {
+    let sel = selector.map(js_string).unwrap_or_else(|| "null".into());
+    format!(
+        "(() => {{
+            let el = null;
+            if ({sel} !== null) {{ try {{ el = document.querySelector({sel}); }} catch (e) {{ el = null; }} }}
+            else {{
+                const hit = document.elementFromPoint({x}, {y});
+                el = hit && hit.closest ? hit.closest('input,textarea,[contenteditable=\"true\"]') : null;
+                if (!el) el = hit;
+            }}
+            if (!el) return {{ found: false, value: null }};
+            try {{ el.focus(); el.blur(); }} catch (e) {{}}
+            const value = ('value' in el) ? String(el.value) : String(el.textContent || '');
+            return {{ found: true, value: value }};
+        }})()"
+    )
+}
+
+/// 提交闸门「提交按钮状态」的页面脚本：是否启用（disabled / aria-disabled / class 含 disabled）。
+pub fn button_state_js(selector: Option<&str>, x: f64, y: f64) -> String {
+    let sel = selector.map(js_string).unwrap_or_else(|| "null".into());
+    format!(
+        "(() => {{
+            let el = null;
+            if ({sel} !== null) {{ try {{ el = document.querySelector({sel}); }} catch (e) {{ el = null; }} }}
+            else {{
+                const hit = document.elementFromPoint({x}, {y});
+                el = hit && hit.closest ? hit.closest('button,a,[role=\"button\"],input[type=\"submit\"],input[type=\"button\"]') : hit;
+            }}
+            if (!el) return {{ found: false, disabled: true }};
+            const disabled = !!el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled');
+            return {{ found: true, disabled: disabled }};
+        }})()"
+    )
+}
+
+/// 把任意字符串转成可以嵌进 JS 字面量的 JSON 字符串（带引号，转义引号与反斜杠等）。
+fn js_string(s: &str) -> String {
+    serde_json::Value::String(s.to_string()).to_string()
+}
+
 pub fn pick_profile_key(raw_url: &str) -> String {
     match url::Url::parse(&cdp::normalize_url(raw_url)) {
         Ok(u) => {

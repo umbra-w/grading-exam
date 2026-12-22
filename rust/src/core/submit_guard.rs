@@ -141,6 +141,21 @@ impl TransactionalSubmitGuard {
         Self { state: GuardState::Idle, armed_token: None, wal: initial_wal.into_iter().collect(), input_tags, pending_persist: Vec::new() }
     }
 
+    /// 从持久化的账本恢复。上次停机（提交结果不明）时保持停机状态，
+    /// 必须由人确认平台侧状态后调用 `release_halt` 才能继续。
+    pub fn restore(wal: Vec<String>, halted: bool) -> Self {
+        let mut g = Self::new();
+        g.wal = wal.into_iter().collect();
+        if halted {
+            g.state = GuardState::UnknownHalt;
+        }
+        g
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.state == GuardState::UnknownHalt
+    }
+
     pub fn state(&self) -> GuardState {
         self.state
     }
