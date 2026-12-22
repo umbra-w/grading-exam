@@ -1,0 +1,284 @@
+// Grading_exam 桌面界面（Slint）外壳：侧栏、顶栏、提示条、页面容器、日志抽屉、状态栏。
+// 各页面在 pages/ 下，主题与基础组件在 theme.slint / widgets.slint。
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Btn, Caption } from "widgets.slint";
+import { SettingsPage, SettingsView } from "pages/settings.slint";
+import { ReviewDraft, ReviewItem } from "pages/review.slint";
+import { ReviewPage, ReviewView } from "pages/review.slint";
+import { SheetPage, SheetView } from "pages/sheet.slint";
+import { PaperPage, PaperView } from "pages/paper.slint";
+import { ExamPage, ExamView } from "pages/exam.slint";
+import { BrowserPage, BrowserView } from "pages/browser.slint";
+import { SinglePage, SingleView } from "pages/single.slint";
+import { AnalysisPage, AnalysisView } from "pages/analysis.slint";
+
+export { Theme, SettingsPage, ReviewPage, ReviewDraft, ReviewItem, SheetPage, PaperPage, ExamPage, BrowserPage, SinglePage, AnalysisPage }
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    callback pressed();
+    height: 40px;
+    border-radius: 9px;
+    background: root.active ? Theme.accent-soft : hit.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 11px;
+        Image {
+            source: root.icon;
+            colorize: root.active ? Theme.accent : Theme.faint;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.label;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.accent-strong : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+}
+
+// 当前展开的那条复核记录的编辑草稿。放在全局里，列表项内的输入框可以直接双向绑定。
+export component AppWin inherits Window {
+    title: "Grading_exam · AI 智能阅卷助手";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1280px;
+    preferred-height: 860px;
+    min-width: 1040px;
+    min-height: 700px;
+    background: Theme.canvas;
+    default-font-family: "Microsoft YaHei UI";
+    default-font-size: 14px;
+
+    in-out property <int> page: 7;
+    in-out property <bool> theme-dark: false;
+    in-out property <int> theme-style: 0;
+    in-out property <bool> log-open: false;
+    in property <string> version-text;
+    in property <string> usage-text;
+    in property <string> pick-text;
+    in property <string> log-text;
+    in property <string> notice;
+    in property <bool> notice-error: false;
+
+    callback navigate(int);
+    callback toggle-log();
+    callback clear-log();
+    // 深浅或风格改变后通知 Rust 保存
+    callback theme-changed();
+
+
+    public function sync-theme() {
+        Theme.dark = root.theme-dark;
+        Theme.style = root.theme-style;
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => { root.sync-theme(); }
+    changed theme-dark => { root.sync-theme(); }
+    changed theme-style => { root.sync-theme(); }
+
+    HorizontalLayout {
+        // ───────────────────────── 侧栏：四周留出边距的圆角面板
+        Rectangle {
+            width: 224px;
+            background: Theme.canvas;
+            Rectangle {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 16px;
+                height: parent.height - 20px;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                background: Theme.sidebar;
+                VerticalLayout {
+                    padding: 14px;
+                    padding-top: 16px;
+                    padding-bottom: 10px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        height: 46px;
+                        spacing: 10px;
+                        padding-left: 8px;
+                        Image {
+                            width: 26px;
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            source: Theme.style == 1 ? @image-url("icons/logo-azure.svg") : Theme.style == 2 ? @image-url("icons/logo-violet.svg") : @image-url("icons/logo-indigo.svg");
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 0px;
+                            Text { text: "Grading_exam"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                            Text { text: "AI 智能阅卷助手"; color: Theme.faint; font-size: 11.5px; }
+                        }
+                    }
+                    Rectangle { height: 8px; }
+                    HorizontalLayout {
+                        height: 22px;
+                        padding-left: 10px;
+                        Text {
+                            text: "功能";
+                            color: Theme.faint;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    for i in [0, 1, 2, 3, 4, 5, 6] : NavItem {
+                        icon: [ @image-url("icons/nav-sheet.svg"), @image-url("icons/nav-paper.svg"), @image-url("icons/nav-exam.svg"), @image-url("icons/nav-browser.svg"), @image-url("icons/nav-single.svg"), @image-url("icons/nav-review.svg"), @image-url("icons/nav-analysis.svg") ][i];
+                        label: ["答题卡批改", "整卷阅卷", "阅卷任务", "浏览器阅卷", "智能阅卷", "复核队列", "学情分析"][i];
+                        active: root.page == i;
+                        pressed => { root.navigate(i); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    // 设置固定在左下角，不与功能项混排
+                    NavItem {
+                        icon: @image-url("icons/nav-settings.svg");
+                        label: "设置";
+                        active: root.page == 7;
+                        pressed => { root.navigate(7); }
+                    }
+                    Rectangle { height: 1px; background: Theme.stroke; }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        height: 26px;
+                        Text {
+                            text: "本地运行 · 数据不出本机";
+                            color: Theme.faint;
+                            font-size: 11.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            // ───────────────────────── 顶栏
+            Rectangle {
+                height: 64px;
+                HorizontalLayout {
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    padding-top: 14px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: ["答题卡批改", "整卷阅卷", "阅卷任务", "浏览器阅卷", "智能阅卷", "复核队列", "学情分析", "设置"][root.page];
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: ["框选题区，客观题本地识别，主观题 AI 评分", "录入或识别成绩，汇总后导出", "一场考试的档案：答卷、判分、排名", "在系统浏览器里辅助填分与提交", "单题试评：本地比对或 AI 评分", "人工确认 AI 拿不准的分数", "把整卷结果变成教学建议", "AI 接口、自动化默认值与数据位置"][root.page];
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.page == 5 : Btn { label: "刷新队列"; pressed => { root.navigate(5); } }
+                }
+            }
+            // ───────────────────────── 全局提示条
+            if root.notice != "" : HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: root.notice-error ? Theme.danger-soft : Theme.accent-soft;
+                    Text {
+                        text: root.notice;
+                        color: root.notice-error ? Theme.danger : Theme.accent-strong;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        x: 14px;
+                        width: parent.width - 28px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // ───────────────────────── 内容区
+            page-body := Rectangle {
+                vertical-stretch: 1;
+
+                if root.page == 0 : SheetView { width: parent.width; height: parent.height; }
+                if root.page == 1 : PaperView { width: parent.width; height: parent.height; }
+                if root.page == 2 : ExamView { width: parent.width; height: parent.height; }
+                if root.page == 3 : BrowserView { width: parent.width; height: parent.height; }
+                if root.page == 4 : SingleView { width: parent.width; height: parent.height; }
+                if root.page == 6 : AnalysisView { width: parent.width; height: parent.height; }
+
+                // ── 设置
+                if root.page == 7 : SettingsView { width: parent.width; height: parent.height; }
+
+                // ── 复核队列
+                if root.page == 5 : ReviewView { width: parent.width; height: parent.height; }
+            }
+
+            // ───────────────────────── 日志抽屉
+            if root.log-open : Rectangle {
+                height: 200px;
+                background: Theme.surface-2;
+                border-color: Theme.stroke;
+                border-width: 1px;
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 6px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        height: 26px;
+                        spacing: 10px;
+                        Text { text: "运行控制台"; color: Theme.text; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Btn { label: "清空"; height: 22px; min-width: 48px; pressed => { root.clear-log(); } }
+                    }
+                    log-sv := ScrollView {
+                        Text {
+                            text: root.log-text;
+                            color: Theme.muted;
+                            font-family: "Cascadia Mono";
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            width: log-sv.visible-width - 28px;
+                            x: 14px;
+                        }
+                    }
+                }
+            }
+
+            // ───────────────────────── 状态栏
+            Rectangle {
+                height: 34px;
+                background: Theme.surface;
+                border-color: Theme.stroke;
+                border-width: 1px;
+                HorizontalLayout {
+                    padding-left: 28px;
+                    padding-right: 20px;
+                    spacing: 18px;
+                    Caption { text: "版本 " + root.version-text; }
+                    Caption { text: "拾取 " + root.pick-text; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Caption { text: root.usage-text; }
+                    Btn { label: "控制台"; height: 24px; min-width: 60px; pressed => { root.toggle-log(); } }
+                }
+            }
+        }
+    }
+}

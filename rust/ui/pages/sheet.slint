@@ -1,0 +1,575 @@
+// 答题卡批改页：顶部操作条、状态提示条、左侧深色画布（答题卡图片 + 题区框）、右侧题区模板与批改详情。
+// 载图、判分、导出都在 Rust 侧调用既有函数；这里只负责显示与交互。
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Input, Select, Field, Heading, Note, Caption, Rule } from "../widgets.slint";
+
+// 一个题区在画布和右侧列表里共用的行。坐标是相对答题卡图片的归一化值（0~1）。
+// 显示用的文字都由 Rust 拼好；空串表示「这一项不显示」。
+export struct SheetRegionItem {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    is-objective: bool,
+    label: string,        // 画布左上角：「1 [客观] 5分」
+    line1: string,        // 列表首行：「1. 第1题」
+    kind-text: string,    // 列表右侧：「[客观] 5分」
+    full-text: string,    // 列表得分行：「5分」
+    graded: bool,         // 是否已有批改结果
+    unscored: bool,       // 未评分（需人工复核），不是 0 分
+    full: bool,           // 满分
+    awarded-text: string, // 得分数字：「5」
+    conf-text: string,    // 「置信度 95%」
+    comment: string,      // 评语
+    badge: string,        // 画布右上角徽标：「5/5」或「未评」
+}
+
+// 答题卡页的状态与回调。Rust 侧通过 SheetPage::get(&window) 读写。
+export global SheetPage {
+    // ── 顶部操作条
+    in property <bool> has-image;
+    in property <bool> busy;
+    in property <bool> draw-mode;
+    in property <bool> has-result;
+    in property <string> file-text;      // 「试卷：scan.png（2480×3508）」
+    in property <string> draw-label;     // 「✓ 完成框选」/「框选题区」
+    // ── 状态提示条（kind：ok / err / info）
+    in property <string> status-text;
+    in property <string> status-kind;
+    // ── 画布
+    in property <image> photo;
+    in property <float> img-aspect: 1;   // 图片宽高比
+    in property <float> zoom: 1;         // 显示倍数（不影响识别用的原图）
+    in property <[SheetRegionItem]> regions;
+    in property <int> selected: -1;
+    in property <bool> drag-on-empty;    // 按下点不在任何已有题区内
+    in property <string> zoom-text;
+    // ── 右侧面板
+    in property <string> count-text;
+    in property <string> empty-hint;
+    in property <string> edit-heading;
+    in property <string> total-text;
+    in property <string> total-note;
+    in property <bool> total-warn;       // 有未评分的题
+    // 编辑区：双向绑定到输入框；Rust 在切换选中、点击按钮和定时同步时写回状态。
+    in-out property <int> e-kind;        // 0 = 客观题，1 = 主观题
+    in-out property <string> e-full-score;
+    in-out property <string> e-no;
+    in-out property <string> e-title;
+    in-out property <string> e-answer;
+    in-out property <string> e-options;
+    in-out property <string> e-rubric;
+
+    callback import-image();
+    callback toggle-draw();
+    callback grade();
+    callback export-md();
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-reset();
+    // 两组坐标都是相对答题卡图片的归一化坐标：按下点与松开点。
+    callback canvas-press(float, float);
+    callback canvas-release(float, float, float, float);
+    callback pick(int);
+    callback delete-region();
+    callback edit-kind(int);
+}
+
+// 多行输入框：主观题的评分要点用。widgets.slint 只提供单行 Input，配色沿用同一套主题色。
+component SheetTextArea inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    height: 76px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+    background: Theme.surface;
+    clip: true;
+    input := TextInput {
+        x: 10px;
+        y: 6px;
+        width: parent.width - 20px;
+        height: parent.height - 12px;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: 13.5px;
+        font-family: "Microsoft YaHei UI";
+        single-line: false;
+        wrap: word-wrap;
+    }
+    if root.text == "" && !input.has-focus : Text {
+        x: 10px;
+        y: 6px;
+        width: parent.width - 20px;
+        height: parent.height - 12px;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: 13.5px;
+    }
+}
+
+// 右侧题区列表的一行：题号与标题、题型与分值；批改后追加得分、置信度与评语。
+component RegionRow inherits Rectangle {
+    in property <SheetRegionItem> item;
+    in property <bool> current;
+    in property <int> index;
+    callback pick(int);
+
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.current ? Theme.accent : Theme.stroke;
+    background: root.current ? Theme.accent-soft : Theme.surface;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 8px;
+            Text {
+                text: root.item.line1;
+                color: Theme.text;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.item.kind-text;
+                color: root.item.is-objective ? Theme.success : Theme.accent-strong;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+        }
+        if root.item.graded : Rule { }
+        if root.item.graded && !root.item.unscored : HorizontalLayout {
+            height: 18px;
+            spacing: 4px;
+            Text {
+                text: "得分";
+                color: Theme.text;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Text {
+                text: root.item.awarded-text;
+                color: root.item.full ? Theme.success : Theme.danger;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Text {
+                text: "/ " + root.item.full-text;
+                color: Theme.text;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.item.conf-text;
+                color: Theme.muted;
+                font-size: 11.5px;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+        }
+        if root.item.unscored : Text {
+            text: "未评分（需人工复核）";
+            color: Theme.warning;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if root.item.comment != "" : Note { text: root.item.comment; }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.pick(root.index); }
+    }
+}
+
+export component SheetView inherits Rectangle {
+    VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 8px;
+        padding-bottom: 20px;
+        spacing: 12px;
+
+        // ───────────────────────── 顶部操作条
+        Card {
+            vertical-stretch: 0;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                Btn { label: "导入答卷（图片）"; active: !SheetPage.busy; pressed => { SheetPage.import-image(); } }
+                Text {
+                    text: SheetPage.file-text;
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 360px;
+                    horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Btn { label: SheetPage.draw-label; active: !SheetPage.busy; pressed => { SheetPage.toggle-draw(); } }
+                Btn {
+                    label: SheetPage.busy ? "批改中…" : "批改当前试卷";
+                    primary: true;
+                    active: !SheetPage.busy && SheetPage.has-image && SheetPage.regions.length > 0;
+                    pressed => { SheetPage.grade(); }
+                }
+                Btn { label: "导出批改报告（Markdown）"; active: SheetPage.has-result; pressed => { SheetPage.export-md(); } }
+            }
+        }
+
+        // ───────────────────────── 状态提示条：最近一条消息，成功与失败用不同颜色
+        Rectangle {
+            vertical-stretch: 0;
+            min-height: 32px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: SheetPage.status-kind == "err" ? Theme.danger : SheetPage.status-kind == "ok" ? Theme.success : Theme.stroke;
+            background: SheetPage.status-kind == "err" ? Theme.danger-soft : SheetPage.status-kind == "ok" ? Theme.success-soft : Theme.surface-2;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                Text {
+                    text: SheetPage.status-text;
+                    color: SheetPage.status-kind == "err" ? Theme.danger : SheetPage.status-kind == "ok" ? Theme.success : Theme.muted;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // ───────────────────────── 主区：左画布 + 右面板
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 12px;
+
+            // 左：深色画布。图片按比例缩放到适应画布，题区框叠在图片上。
+            canvas := Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                border-radius: 10px;
+                background: Theme.dark ? #0f1013 : #333842;
+                // 图片显示区：留 12px 边距，再乘以缩放倍数。
+                property <length> img-w: Math.max(0px, Math.min(self.width - 24px, (self.height - 24px) * SheetPage.img-aspect)) * SheetPage.zoom;
+                property <length> img-h: self.img-w / SheetPage.img-aspect;
+
+                if SheetPage.has-image : Rectangle {
+                    x: (canvas.width - canvas.img-w) / 2 - 3px;
+                    y: (canvas.height - canvas.img-h) / 2 - 3px;
+                    width: canvas.img-w + 6px;
+                    height: canvas.img-h + 6px;
+                    border-radius: 4px;
+                    background: #59000000;
+                }
+                img := Image {
+                    visible: SheetPage.has-image;
+                    x: (canvas.width - canvas.img-w) / 2;
+                    y: (canvas.height - canvas.img-h) / 2;
+                    width: canvas.img-w;
+                    height: canvas.img-h;
+                    source: SheetPage.photo;
+                    image-fit: contain;
+                }
+
+                // 题区框：客观题绿色、主观题主题色；选中项加粗边框。
+                for r[i] in SheetPage.regions : Rectangle {
+                    visible: SheetPage.has-image;
+                    x: img.x + r.x * img.width;
+                    y: img.y + r.y * img.height;
+                    width: r.w * img.width;
+                    height: r.h * img.height;
+                    background: r.is-objective
+                        ? Theme.success.with-alpha(SheetPage.selected == i ? 0.26 : 0.10)
+                        : Theme.accent.with-alpha(SheetPage.selected == i ? 0.26 : 0.10);
+                    border-width: SheetPage.selected == i ? 3px : 1.5px;
+                    border-color: r.is-objective ? Theme.success : Theme.accent;
+                    // 左上角：「题号 [客观/主观] 满分分」
+                    tag := Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: tag-text.preferred-width + 8px;
+                        height: tag-text.preferred-height + 3px;
+                        background: #b0000000;
+                        tag-text := Text {
+                            x: 4px;
+                            y: 1px;
+                            text: r.label;
+                            // 画布恒为深色，标签文字用固定亮色保证可读。
+                            color: r.is-objective ? #4ade80 : #a5b4fc;
+                            font-size: 11px;
+                            font-family: "Cascadia Mono";
+                        }
+                    }
+                    // 右上角：批改后的得分徽标；未评分显示「未评」，用警示色区别于 0 分。
+                    if r.badge != "" : Rectangle {
+                        x: parent.width - self.width;
+                        y: 0px;
+                        width: badge-text.preferred-width + 10px;
+                        height: 18px;
+                        border-radius: 3px;
+                        background: r.unscored ? #b45309 : #d92626;
+                        badge-text := Text {
+                            x: 5px;
+                            height: 18px;
+                            text: r.badge;
+                            color: #ffffff;
+                            font-size: 11.5px;
+                            font-family: "Cascadia Mono";
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // 框选拖拽的预览框
+                if canvas-hit.pressed && SheetPage.draw-mode && SheetPage.drag-on-empty : Rectangle {
+                    x: Math.min(canvas-hit.pressed-x, canvas-hit.cx);
+                    y: Math.min(canvas-hit.pressed-y, canvas-hit.cy);
+                    width: Math.abs(canvas-hit.cx - canvas-hit.pressed-x);
+                    height: Math.abs(canvas-hit.cy - canvas-hit.pressed-y);
+                    background: #26f59e0b;
+                    border-width: 2px;
+                    border-color: #f59e0b;
+                }
+
+                // 没有图片时的空状态说明（画布恒为深色，文字用固定浅色）。
+                if !SheetPage.has-image : VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: "请点击上方「导入答卷（图片）」导入答题卡";
+                        color: #e6e8eb;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "客观题在本地识别填涂并与标准答案比对（不消耗 token）；主观题裁出题区后交给 AI 给建议分。两类结果都需人工复核。";
+                        color: #b8bcc4;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "本版不含 PDF 导入、多份答卷切换与红笔批注图导出。";
+                        color: #8a8f99;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // 缩放条：只改变显示倍数，识别始终使用原图像素。
+                if SheetPage.has-image : Rectangle {
+                    x: canvas.width - self.width - 12px;
+                    y: canvas.height - self.height - 12px;
+                    width: 196px;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: Theme.surface.with-alpha(0.93);
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    HorizontalLayout {
+                        padding: 3px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 4px;
+                        Btn { label: "+"; height: 24px; min-width: 28px; pressed => { SheetPage.zoom-in(); } }
+                        Text {
+                            text: SheetPage.zoom-text;
+                            color: Theme.text;
+                            font-size: 11.5px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            min-width: 42px;
+                            horizontal-stretch: 0;
+                        }
+                        Btn { label: "-"; height: 24px; min-width: 28px; pressed => { SheetPage.zoom-out(); } }
+                        Btn { label: "重置"; height: 24px; min-width: 48px; pressed => { SheetPage.zoom-reset(); } }
+                    }
+                }
+
+                // 整个画布的鼠标交互：按下时判断是否点在已有题区内；松开时把拖拽矩形交给 Rust。
+                canvas-hit := TouchArea {
+                    property <length> cx;   // 拖动过程中的当前点
+                    property <length> cy;
+                    enabled: SheetPage.has-image;
+                    mouse-cursor: SheetPage.draw-mode ? MouseCursor.crosshair : MouseCursor.default;
+                    changed pressed => {
+                        if (self.pressed) {
+                            self.cx = self.pressed-x;
+                            self.cy = self.pressed-y;
+                            SheetPage.canvas-press((self.pressed-x - img.x) / img.width, (self.pressed-y - img.y) / img.height);
+                        } else {
+                            SheetPage.canvas-release(
+                                (self.pressed-x - img.x) / img.width,
+                                (self.pressed-y - img.y) / img.height,
+                                (self.cx - img.x) / img.width,
+                                (self.cy - img.y) / img.height);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            self.cx = self.mouse-x;
+                            self.cy = self.mouse-y;
+                        }
+                    }
+                }
+            }
+
+            // 右：题区模板与批改详情（固定 340px）
+            Card {
+                width: 340px;
+                horizontal-stretch: 0;
+                VerticalLayout {
+                    padding: 16px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        height: 22px;
+                        vertical-stretch: 0;
+                        spacing: 8px;
+                        Heading { text: "题区模板与批改详情"; horizontal-stretch: 1; }
+                        Caption { text: SheetPage.count-text; horizontal-stretch: 0; }
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 8px;
+
+                            if SheetPage.regions.length == 0 : Note { text: SheetPage.empty-hint; }
+
+                            for r[i] in SheetPage.regions : RegionRow {
+                                item: r;
+                                index: i;
+                                current: SheetPage.selected == i;
+                                pick(idx) => { SheetPage.pick(idx); }
+                            }
+
+                            // 选中题区的参数编辑
+                            if SheetPage.selected >= 0 : VerticalLayout {
+                                spacing: 6px;
+                                Rule { }
+                                Heading { text: SheetPage.edit-heading; }
+                                HorizontalLayout {
+                                    height: 58px;
+                                    spacing: 10px;
+                                    Field {
+                                        label: "题型";
+                                        Select {
+                                            options: ["客观题 OMR 填涂", "主观题 AI 细则评分"];
+                                            current <=> SheetPage.e-kind;
+                                            selected(v) => { SheetPage.edit-kind(v); }
+                                        }
+                                    }
+                                    Field {
+                                        label: "满分";
+                                        width: 84px;
+                                        horizontal-stretch: 0;
+                                        Input { text <=> SheetPage.e-full-score; placeholder: "5"; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    height: 58px;
+                                    spacing: 10px;
+                                    Field {
+                                        label: "题号";
+                                        width: 76px;
+                                        horizontal-stretch: 0;
+                                        Input { text <=> SheetPage.e-no; }
+                                    }
+                                    Field { label: "标题"; Input { text <=> SheetPage.e-title; } }
+                                }
+                                if SheetPage.e-kind == 0 : VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        height: 58px;
+                                        spacing: 10px;
+                                        Field { label: "标准答案（如 B 或 ACD）"; Input { text <=> SheetPage.e-answer; } }
+                                        Field {
+                                            label: "选项数";
+                                            width: 76px;
+                                            horizontal-stretch: 0;
+                                            Input { text <=> SheetPage.e-options; }
+                                        }
+                                    }
+                                    Note { text: "客观题在本地识别填涂并与标准答案比对，不消耗 token；未填标准答案时拒绝判分。识别结果需人工复核。"; }
+                                }
+                                if SheetPage.e-kind == 1 : VerticalLayout {
+                                    spacing: 6px;
+                                    Field {
+                                        label: "评分要点 / 得分点细则";
+                                        SheetTextArea {
+                                            text <=> SheetPage.e-rubric;
+                                            placeholder: "每行一个得分点，例如：列出方程得 2 分；结果带单位得 1 分";
+                                        }
+                                    }
+                                    Note { text: "主观题会把这一题区裁成图片交给 AI，按评分要点给出建议分，需人工复核。未配置 AI 时保持「未评分」，不计为 0 分。"; }
+                                }
+                                HorizontalLayout {
+                                    height: 32px;
+                                    alignment: start;
+                                    Btn { label: "删除此题区"; danger: true; pressed => { SheetPage.delete-region(); } }
+                                }
+                            }
+
+                            // 批改后的总分
+                            if SheetPage.has-result : Rectangle {
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: SheetPage.total-warn ? Theme.warning : Theme.stroke;
+                                background: Theme.surface-2;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        height: 24px;
+                                        Text {
+                                            text: "总分";
+                                            color: Theme.text;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 0;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text {
+                                            text: SheetPage.total-text;
+                                            color: Theme.accent-strong;
+                                            font-size: 17px;
+                                            font-weight: 600;
+                                            font-family: "Cascadia Mono";
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 0;
+                                        }
+                                    }
+                                    Note { text: SheetPage.total-note; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

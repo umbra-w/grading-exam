@@ -1,0 +1,875 @@
+// 浏览器阅卷页。
+// 状态机不在这一页：Rust 侧每拍调用 egui 版 ui::panels::browser 的 poll / send_capture / stop_auto，
+// 这里只有页面属性、按钮回调与两个确认弹层。会变的文字全部由 Rust 拼好。
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Pill, Input, Select, Field, Heading, Note, Caption, Section } from "../widgets.slint";
+
+// 一个拾取格的显示数据（Rust 按拾取结果拼好）。
+export struct PickSlot {
+    name: string,
+    detail: string,      // 坐标与元素摘要；未拾取时是提示文字
+    selector: string,    // 选择器摘要，没有选择器时为空
+    in-iframe: bool,     // 元素在 iframe 内：本版只支持顶层坐标
+    picked: bool,
+    pending: bool,
+    button: string,
+}
+
+// 浏览器阅卷页的状态与回调。Rust 侧通过 BrowserPage::get(&window) 读写。
+export global BrowserPage {
+    // ── 阅卷平台
+    in property <bool> win-open: false;
+    in property <bool> connecting: false;
+    in property <string> win-badge;
+    in property <[string]> preset-options;
+    in property <string> preset-hint;
+    in property <bool> can-open: false;
+    in property <bool> can-navigate: false;
+    in property <bool> can-close: false;
+    in-out property <int> kernel: 0;
+    in-out property <int> preset: 0;
+    in-out property <string> url-text;
+
+    // ── 元素拾取
+    in property <PickSlot> slot-question;
+    in property <PickSlot> slot-score;
+    in property <PickSlot> slot-submit;
+    in property <string> pick-count;
+    in property <string> pick-note;       // 还缺哪几项；三项齐全时为空
+    in property <bool> pick-done: false;
+    in property <bool> picking: false;
+    in property <bool> can-pick: false;
+    in property <bool> has-shot: false;
+    in property <bool> shot-preview: false;
+    in property <string> shot-size;
+    in property <image> shot;
+
+    // ── 评分标准（数值项用文本框承载，由 Rust 解析；解析失败会原样提示，不会静默改成 0）
+    in-out property <string> question-text;
+    in-out property <string> full-score-text;
+    in property <string> full-score-hint;
+    in-out property <string> reference-text;
+    in-out property <string> points-text;
+
+    // ── 批阅模式与运行
+    in property <int> mode: 1;
+    in property <bool> mode-locked: false;
+    in-out property <string> max-papers-text;
+    in-out property <string> throttle-text;
+    in-out property <string> timeout-text;
+    in property <string> param-error;
+    in property <bool> can-start: false;
+    in property <bool> running: false;
+    in property <string> stage-text;
+    in property <string> stage-kind;      // gray / blue / amber / green
+    in property <string> handled-text;
+    in property <string> start-hint;
+
+    // ── 评分结果与手动填分
+    in property <bool> show-result: false;
+    in property <bool> has-grade: false;
+    in property <string> res-score;
+    in property <string> res-full;
+    in property <bool> res-review: false;
+    in property <string> res-confidence;
+    in property <string> res-comment;
+    in property <string> res-hits;
+    in property <string> res-missed;
+    in property <string> res-raw;
+    in property <string> res-error;
+    in-out property <string> manual-score-text;
+    in property <bool> can-fill: false;
+    in property <bool> can-submit: false;
+    in property <bool> has-readback: false;
+    in property <string> readback-kind;   // green / red / gray
+    in property <string> readback-text;
+
+    // ── 确认弹层
+    in property <bool> confirm-top: false;
+    in property <bool> confirm-steady: false;
+    in property <bool> cs-has-decision: false;
+    in property <string> cs-score;
+    in property <string> cs-comment;
+    in property <bool> cs-review: false;
+    in property <string> cs-verify;
+    in property <bool> cs-verify-ok: false;
+
+    callback open-clicked();
+    callback navigate-clicked();
+    callback close-clicked();
+    callback kernel-changed(int);
+    callback preset-changed(int);
+    callback pick-clicked(int);
+    callback cancel-pick();
+    callback capture-clicked();
+    callback toggle-shot();
+    callback close-shot();
+
+    // ── 在页面截图上点选坐标：用于跨域 iframe 里的元素，或生成不出稳定选择器的元素
+    in property <bool> has-page-shot: false;
+    in property <image> page-shot;
+    in property <float> page-shot-ratio: 0.6;      // 截图高宽比
+    in-out property <bool> pick-on-shot: false;
+    in property <string> shot-target-name;
+    callback shot-pick-clicked(int);               // 0 题目区域 / 1 分数输入框 / 2 提交按钮
+    callback shot-drag(float, float, float, float); // 归一化坐标 x1,y1,x2,y2
+    callback cancel-shot-pick();
+    callback mode-selected(int);
+    callback start-clicked();
+    callback grade-one-clicked();
+    callback stop-clicked();
+    callback fill-clicked();
+    callback submit-clicked();
+    callback confirm-top-ok();
+    callback confirm-top-cancel();
+    callback confirm-steady-ok();
+    callback confirm-steady-cancel();
+}
+
+// 带色调的徽章：文字与底色随 kind 变化。
+component TonePill inherits Pill {
+    in property <string> kind;
+    function tone(k: string) -> color {
+        if k == "amber" { return Theme.warning; }
+        if k == "blue" { return Theme.accent-strong; }
+        if k == "green" { return Theme.success; }
+        if k == "red" { return Theme.danger; }
+        return Theme.muted;
+    }
+    function soft(k: string) -> color {
+        if k == "amber" { return Theme.warning-soft; }
+        if k == "blue" { return Theme.accent-soft; }
+        if k == "green" { return Theme.success-soft; }
+        if k == "red" { return Theme.danger-soft; }
+        return Theme.surface-2;
+    }
+    fg: root.tone(root.kind);
+    bg: root.soft(root.kind);
+}
+
+// 说明条：info / warn / error / ok 四种色调，文字自动换行。
+component NoticeBar inherits Rectangle {
+    in property <string> kind;
+    in property <string> text;
+    height: txt.preferred-height + 20px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.kind == "warn" ? Theme.warning : root.kind == "error" ? Theme.danger : root.kind == "ok" ? Theme.success : Theme.accent;
+    background: root.kind == "warn" ? Theme.warning-soft : root.kind == "error" ? Theme.danger-soft : root.kind == "ok" ? Theme.success-soft : Theme.accent-soft;
+    txt := Text {
+        x: 14px;
+        y: 10px;
+        width: parent.width - 28px;
+        text: root.text;
+        color: root.kind == "warn" ? Theme.warning : root.kind == "error" ? Theme.danger : root.kind == "ok" ? Theme.success : Theme.accent-strong;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+}
+
+// 多行文本输入：带边框的底板里放可换行的 TextInput。
+component TextArea inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    height: 64px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : hover.has-hover ? Theme.muted : Theme.stroke-strong;
+    background: Theme.surface;
+    input := TextInput {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        text <=> root.text;
+        single-line: false;
+        wrap: word-wrap;
+        color: Theme.text;
+        font-size: 13.5px;
+    }
+    if root.text == "" && !input.has-focus : Text {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: 13.5px;
+        wrap: word-wrap;
+    }
+    hover := TouchArea {
+        enabled: false;
+    }
+}
+
+// 模式卡：整张卡片可点，激活时用主色描边并填充单选圆点。
+component ModeCard inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <string> warn;      // 非空时在标题右侧显示警告徽章
+    in property <bool> active: false;
+    callback pressed();
+    height: 104px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : hit.has-hover ? Theme.accent : Theme.stroke-strong;
+    background: root.active ? Theme.accent-soft : Theme.surface;
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 8px;
+            // 单选圆点（自绘，不依赖字体里有没有 ◉ 这个字形）
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    min-width: 14px;
+                    max-width: 14px;
+                    min-height: 14px;
+                    max-height: 14px;
+                    border-radius: 7px;
+                    border-width: 1.5px;
+                    border-color: root.active ? Theme.accent : Theme.faint;
+                    background: root.active ? Theme.accent : Theme.surface;
+                    Rectangle {
+                        x: 3px;
+                        y: 3px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.surface;
+                        visible: root.active;
+                    }
+                }
+            }
+            Text {
+                text: root.title;
+                color: root.active ? Theme.accent-strong : Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.warn != "" : VerticalLayout {
+                alignment: center;
+                Pill { text: root.warn; fg: Theme.warning; bg: Theme.warning-soft; }
+            }
+        }
+        Text {
+            text: root.desc;
+            color: Theme.muted;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// 拾取格：名称、已拾取徽章、坐标行、选择器行和这一格自己的拾取按钮。
+component PickSlotView inherits Rectangle {
+    in property <PickSlot> info;
+    callback pick();
+    height: 150px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.info.picked ? Theme.success : root.info.pending ? Theme.accent : Theme.stroke;
+    background: root.info.picked ? Theme.success-soft : root.info.pending ? Theme.accent-soft : Theme.surface-2;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 8px;
+            Text {
+                text: root.info.name;
+                color: Theme.text;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.info.picked : VerticalLayout {
+                alignment: center;
+                Pill { text: "已拾取"; fg: Theme.success; bg: Theme.success-soft; }
+            }
+        }
+        Text {
+            text: root.info.detail;
+            color: root.info.in-iframe ? Theme.warning : root.info.picked ? Theme.success : Theme.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+        Text {
+            text: root.info.selector;
+            color: Theme.muted;
+            font-family: "Cascadia Mono";
+            font-size: 11.5px;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 32px;
+        }
+        Rectangle { vertical-stretch: 1; }
+        Btn {
+            label: root.info.button;
+            active: BrowserPage.can-pick;
+            pressed => { root.pick(); }
+        }
+    }
+}
+
+// 浮层里的居中卡片：标题 + 由调用方放入的正文（@children），高度随内容。
+component DialogCard inherits Rectangle {
+    in property <string> title;
+    width: 480px;
+    height: body.preferred-height + 48px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.surface;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #4d000000;
+    drop-shadow-offset-y: 6px;
+    body := VerticalLayout {
+        x: 24px;
+        y: 24px;
+        width: parent.width - 48px;
+        spacing: 12px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        @children
+    }
+}
+
+export component BrowserView inherits Rectangle {
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 28px;
+            padding-top: 8px;
+            spacing: 16px;
+            alignment: start;
+
+            // ───────────────────────── 顶部说明
+            NoticeBar {
+                kind: "info";
+                text: "所有自动化动作都只作用于你自己的账号。拾取配置会按平台保存并在下次打开时恢复。仍未完成：页面改版检测、原版五道提交安全闸门尚未接入操作流程；也未在真实阅卷平台上验证过。首次使用请从试运行模式开始，确认填分正确后再考虑其他模式。";
+            }
+
+            // ───────────────────────── 阅卷平台
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "阅卷平台"; }
+                    Note { text: "选择器一律靠拾取取得，不硬编码任何平台选择器。"; }
+                    HorizontalLayout {
+                        spacing: 18px;
+                        Field {
+                            label: "浏览器内核";
+                            alignment: start;
+                            Select {
+                                options: ["Chrome", "Edge"];
+                                current <=> BrowserPage.kernel;
+                                selected(v) => { BrowserPage.kernel-changed(v); }
+                            }
+                        }
+                        Field {
+                            label: "网阅平台预设（节流建议）";
+                            alignment: start;
+                            Select {
+                                options: BrowserPage.preset-options;
+                                current <=> BrowserPage.preset;
+                                selected(v) => { BrowserPage.preset-changed(v); }
+                            }
+                            Note { text: BrowserPage.preset-hint; }
+                        }
+                        Field {
+                            label: "阅卷平台网址";
+                            alignment: start;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Input {
+                                    text <=> BrowserPage.url-text;
+                                    placeholder: "https://YOUR_PLATFORM/…";
+                                }
+                                Btn {
+                                    label: BrowserPage.connecting ? "打开中…" : BrowserPage.win-open ? "重新打开" : "打开页面";
+                                    primary: true;
+                                    active: BrowserPage.can-open;
+                                    pressed => { BrowserPage.open-clicked(); }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Btn { label: "跳转"; active: BrowserPage.can-navigate; pressed => { BrowserPage.navigate-clicked(); } }
+                        Btn { label: "关闭窗口"; active: BrowserPage.can-close; pressed => { BrowserPage.close-clicked(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            alignment: center;
+                            TonePill {
+                                kind: BrowserPage.connecting ? "blue" : BrowserPage.win-open ? "green" : "gray";
+                                text: BrowserPage.win-badge;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ───────────────────────── 元素拾取
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "元素拾取"; }
+                    Note { text: "点击按钮后到阅卷窗口里点一下目标位置。三项都拾取完才算配置完成。"; }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            TonePill { kind: BrowserPage.pick-done ? "green" : "gray"; text: BrowserPage.pick-count; }
+                        }
+                        Caption { text: BrowserPage.pick-note; }
+                        Rectangle { horizontal-stretch: 1; }
+                        if BrowserPage.picking : Btn { label: "取消拾取"; pressed => { BrowserPage.cancel-pick(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        PickSlotView { info: BrowserPage.slot-question; pick => { BrowserPage.pick-clicked(0); } }
+                        PickSlotView { info: BrowserPage.slot-score; pick => { BrowserPage.pick-clicked(1); } }
+                        PickSlotView { info: BrowserPage.slot-submit; pick => { BrowserPage.pick-clicked(2); } }
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Btn { label: "截取题目区域"; active: BrowserPage.win-open; pressed => { BrowserPage.capture-clicked(); } }
+                        if BrowserPage.has-shot : Btn {
+                            label: BrowserPage.shot-preview ? "隐藏题目截图" : "查看题目截图";
+                            pressed => { BrowserPage.toggle-shot(); }
+                        }
+                        Caption { text: BrowserPage.shot-size; }
+                    }
+                    Section {
+                        title: "选不中时：在页面截图上点选";
+                        hint: "跨域 iframe 里的元素用这种方式";
+                        Note { text: "会截取整个页面，你在截图上点一下或框出目标。得到的是页面坐标，不依赖页面结构，所以 iframe 里的元素也能选中。"; }
+                        HorizontalLayout {
+                            height: 32px;
+                            spacing: 8px;
+                            alignment: start;
+                            Btn { label: "题目区域"; active: BrowserPage.win-open; pressed => { BrowserPage.shot-pick-clicked(0); } }
+                            Btn { label: "分数输入框"; active: BrowserPage.win-open; pressed => { BrowserPage.shot-pick-clicked(1); } }
+                            Btn { label: "提交按钮"; active: BrowserPage.win-open; pressed => { BrowserPage.shot-pick-clicked(2); } }
+                        }
+                    }
+                }
+            }
+
+            // ───────────────────────── 评分标准
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 20px;
+                        spacing: 10px;
+                        Heading { text: "评分标准"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Caption { text: "评分细则提取服务已移植，但尚未接入这个按钮"; }
+                        VerticalLayout {
+                            alignment: center;
+                            Btn { label: "截图一键提取细则"; active: false; }
+                        }
+                    }
+                    Field {
+                        label: "题目";
+                        TextArea { text <=> BrowserPage.question-text; placeholder: "题干原文"; }
+                    }
+                    HorizontalLayout {
+                        spacing: 18px;
+                        Field {
+                            label: "满分";
+                            alignment: start;
+                            Input { text <=> BrowserPage.full-score-text; placeholder: "10"; }
+                            if BrowserPage.full-score-hint != "" : Text {
+                                text: BrowserPage.full-score-hint;
+                                color: Theme.danger;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Field {
+                            label: "参考答案";
+                            alignment: start;
+                            Input { text <=> BrowserPage.reference-text; placeholder: "标准答案或要点"; }
+                        }
+                    }
+                    Field {
+                        label: "得分点（每行一条）";
+                        TextArea {
+                            text <=> BrowserPage.points-text;
+                            height: 96px;
+                            placeholder: "1. 正确列出方程 2 分\n2. 求解过程正确 3 分\n3. 结果带单位 1 分";
+                        }
+                    }
+                }
+            }
+
+            // ───────────────────────── 批阅模式与运行
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "批阅模式与运行"; }
+                    Note { text: "默认稳健模式。提交动作不可逆，所以默认让机器等你。"; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        ModeCard {
+                            title: "试运行模式";
+                            desc: "试改 1 份：填分并回读校验，等待你确认，绝不自动提交。首次在平台批阅强烈推荐！";
+                            active: BrowserPage.mode == 0;
+                            pressed => { BrowserPage.mode-selected(0); }
+                        }
+                        ModeCard {
+                            title: "稳健模式";
+                            desc: "填分后停下来等你确认提交；软件不会替你自动提交，由你在确认弹窗里决定。默认推荐。";
+                            active: BrowserPage.mode == 1;
+                            pressed => { BrowserPage.mode-selected(1); }
+                        }
+                        ModeCard {
+                            title: "自动模式";
+                            desc: "截图 → 评分 → 填分 → 按下平台的提交按钮，连续无人值守。限已充分验证的平台。";
+                            warn: "会真实提交";
+                            active: BrowserPage.mode == 2;
+                            pressed => { BrowserPage.mode-selected(2); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        ModeCard {
+                            title: "仅评分模式";
+                            desc: "仅 AI 评分，不自动填分。结果需要你自己动手录入。";
+                            active: BrowserPage.mode == 3;
+                            pressed => { BrowserPage.mode-selected(3); }
+                        }
+                        Rectangle { horizontal-stretch: 2; }
+                    }
+                    if BrowserPage.mode-locked : Caption { text: "批阅进行中，暂时不能切换模式；要换模式请先点「停止」。"; }
+                    Section {
+                        title: "高级参数";
+                        hint: "上限 " + BrowserPage.max-papers-text + " · 间隔 " + BrowserPage.throttle-text + " 毫秒 · 等待 " + BrowserPage.timeout-text + " 秒";
+                        HorizontalLayout {
+                            spacing: 18px;
+                            Field {
+                                label: "连续处理份数上限";
+                                alignment: start;
+                                Input { text <=> BrowserPage.max-papers-text; placeholder: "0"; }
+                                Note { text: "0 = 不限，直到等不到下一份为止。"; }
+                            }
+                            Field {
+                                label: "每步操作间隔（毫秒）";
+                                alignment: start;
+                                Input { text <=> BrowserPage.throttle-text; placeholder: "800"; }
+                                Note { text: "注意：这一项目前只保存数值，后台操作尚未按它放慢。"; }
+                            }
+                            Field {
+                                label: "批完一份后等待多久再截下一份（秒）";
+                                alignment: start;
+                                Input { text <=> BrowserPage.timeout-text; placeholder: "15"; }
+                                Note { text: "之后如果连续 20 次截图都没有变化，会以「等待超时：未检测到新的答卷」结束本轮。"; }
+                            }
+                        }
+                    }
+                    if BrowserPage.param-error != "" : NoticeBar { kind: "error"; text: BrowserPage.param-error; }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Btn { label: "开始连续阅卷"; primary: true; active: BrowserPage.can-start; pressed => { BrowserPage.start-clicked(); } }
+                        Btn { label: "批阅当前这份"; active: BrowserPage.can-start; pressed => { BrowserPage.grade-one-clicked(); } }
+                        Btn { label: "停止"; danger: true; active: BrowserPage.running; pressed => { BrowserPage.stop-clicked(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            alignment: center;
+                            TonePill { kind: BrowserPage.stage-kind; text: BrowserPage.stage-text; }
+                        }
+                        if BrowserPage.handled-text != "" : VerticalLayout {
+                            alignment: center;
+                            TonePill { kind: "gray"; text: BrowserPage.handled-text; }
+                        }
+                    }
+                    if BrowserPage.start-hint != "" : Text {
+                        text: BrowserPage.start-hint;
+                        color: Theme.warning;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    Note {
+                        text: "连续阅卷中任一步失败（截图、AI 评分、填分回读不一致、找不到元素）都会停下整轮，并在上面的结果区写明原因，不会跳过这一份继续。稳健模式不会自动提交，提交由你在确认弹窗里决定；自动模式会真的按下提交按钮。自动提交依赖真实阅卷平台，本机无法验证，请先小份数试跑并抽检平台结果。";
+                    }
+                }
+            }
+
+            // ───────────────────────── 评分结果与手动填分（有结果或错误时才显示）
+            if BrowserPage.show-result : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "评分结果与手动填分"; }
+                    if BrowserPage.has-grade : Rectangle {
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.stroke;
+                        background: Theme.surface-2;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 10px;
+                                Text {
+                                    text: BrowserPage.res-score;
+                                    color: Theme.accent-strong;
+                                    font-size: 22px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "/ " + BrowserPage.res-full;
+                                    color: Theme.muted;
+                                    font-size: 12.5px;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    TonePill {
+                                        kind: BrowserPage.res-review ? "amber" : "green";
+                                        text: BrowserPage.res-review ? "建议人工复核" : "未建议人工复核";
+                                    }
+                                }
+                                Text {
+                                    text: BrowserPage.res-confidence;
+                                    color: Theme.faint;
+                                    font-size: 12.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if BrowserPage.res-comment != "" : Note { text: BrowserPage.res-comment; }
+                            if BrowserPage.res-hits != "" : Text {
+                                text: "命中：" + BrowserPage.res-hits;
+                                color: Theme.success;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+                            if BrowserPage.res-missed != "" : Text {
+                                text: "未命中：" + BrowserPage.res-missed;
+                                color: Theme.danger;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if !BrowserPage.has-grade && BrowserPage.res-raw != "" : Note { text: BrowserPage.res-raw; }
+                    if BrowserPage.res-error != "" : NoticeBar { kind: "error"; text: BrowserPage.res-error; }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text {
+                            text: "手动填分";
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+                        Input {
+                            text <=> BrowserPage.manual-score-text;
+                            placeholder: "例如 8";
+                            min-width: 96px;
+                            max-width: 120px;
+                        }
+                        Btn { label: "填入分数输入框"; active: BrowserPage.can-fill; pressed => { BrowserPage.fill-clicked(); } }
+                        Btn { label: "提交…"; active: BrowserPage.can-submit; pressed => { BrowserPage.submit-clicked(); } }
+                        if BrowserPage.has-readback : VerticalLayout {
+                            alignment: center;
+                            TonePill { kind: BrowserPage.readback-kind; text: BrowserPage.readback-text; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── 在页面截图上点选（浮层）
+    if BrowserPage.pick-on-shot && BrowserPage.has-page-shot : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #88000000;
+        TouchArea { }
+        Rectangle {
+            width: 820px;
+            height: 700px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            background: Theme.surface;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Heading { text: "在页面截图上框选：" + BrowserPage.shot-target-name; }
+                Note { text: "按住鼠标拖出一个矩形。分数输入框和提交按钮在目标上点一下即可；题目区域请框住整道题。截图坐标会直接用于点击，不依赖页面结构。"; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    background: Theme.canvas;
+                    clip: true;
+                    // 容器与视口同比例，图像铺满，鼠标坐标按容器尺寸归一化即可。
+                    shot-box := Rectangle {
+                        width: Math.min(parent.width - 16px, (parent.height - 16px) / BrowserPage.page-shot-ratio);
+                        height: self.width * BrowserPage.page-shot-ratio;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        Image {
+                            source: BrowserPage.page-shot;
+                            width: 100%;
+                            height: 100%;
+                            image-fit: fill;
+                        }
+                        shot-area := TouchArea {
+                            mouse-cursor: crosshair;
+                            pointer-event(ev) => {
+                                if ev.kind != PointerEventKind.up { return; }
+                                BrowserPage.shot-drag(
+                                    self.pressed-x / self.width,
+                                    self.pressed-y / self.height,
+                                    self.mouse-x / self.width,
+                                    self.mouse-y / self.height);
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn { label: "取消"; pressed => { BrowserPage.cancel-shot-pick(); } }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── 题目截图预览（浮层）
+    if BrowserPage.shot-preview && BrowserPage.has-shot : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #88000000;
+        TouchArea { }
+        Rectangle {
+            width: 640px;
+            height: 500px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            background: Theme.surface;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Heading { text: "题目截图预览"; }
+                Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    background: Theme.canvas;
+                    Image {
+                        source: BrowserPage.shot;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: contain;
+                    }
+                }
+                HorizontalLayout {
+                    height: 32px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn { label: "关闭预览"; pressed => { BrowserPage.close-shot(); } }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── 确认弹层：开启自动提交（自动模式必须二次确认）
+    if BrowserPage.confirm-top : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #88000000;
+        TouchArea { }
+        DialogCard {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            title: "开启自动提交（top 模式）";
+            NoticeBar {
+                kind: "warn";
+                text: "top 模式会在填分并回读一致后自动点击你拾取的提交按钮，可能直接改变学生成绩。";
+            }
+            Note { text: "请确认：只在自己有账号且已获授权的平台上使用；已先在 trial 模式验证过拾取与填分；你愿意承担自动提交的后果。"; }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 10px;
+                Btn { label: "我已确认风险，开启"; danger: true; pressed => { BrowserPage.confirm-top-ok(); } }
+                Btn { label: "取消"; pressed => { BrowserPage.confirm-top-cancel(); } }
+            }
+        }
+    }
+
+    // ───────────────────────── 确认弹层：稳健模式提交这一份
+    if BrowserPage.confirm-steady : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #88000000;
+        TouchArea { }
+        DialogCard {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            title: "确认提交这份分数";
+            if BrowserPage.cs-has-decision : Text {
+                text: BrowserPage.cs-score;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 600;
+            }
+            if BrowserPage.cs-comment != "" : Note { text: "评语：" + BrowserPage.cs-comment; }
+            if BrowserPage.cs-review : NoticeBar {
+                kind: "warn";
+                text: "模型/规则建议人工复核这一条，请确认分数是否合理。";
+            }
+            if BrowserPage.cs-verify != "" : NoticeBar {
+                kind: BrowserPage.cs-verify-ok ? "ok" : "warn";
+                text: BrowserPage.cs-verify;
+            }
+            Note { text: "确认后软件会点击你拾取的提交按钮。提交结果以平台页面为准，本软件无法替你核验平台是否保存成功。"; }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 10px;
+                Btn { label: "确认提交"; primary: true; pressed => { BrowserPage.confirm-steady-ok(); } }
+                Btn { label: "取消（不提交）"; pressed => { BrowserPage.confirm-steady-cancel(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,217 @@
+//! Slint 界面的公共部分：启动窗口、外壳回调、定时器，以及各页面共用的工具函数。
+//!
+//! 每个页面在 `pages/` 下各有一个 `.slint`（导出 `XxxPage` 全局 + `XxxView` 组件）
+//! 和一个同名 `.rs`（提供 `bind` / `enter` / `tick` 三个函数）。页面状态一律放在
+//! `.slint` 的全局里，Rust 通过 `XxxPage::get(&window)` 读写，不在窗口组件上转发。
+
+pub mod pages;
+
+use crate::model::*;
+use crate::ui::GradingApp;
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+pub(crate) mod generated {
+    include!(env!("SLINT_UI_RS"));
+}
+
+pub use generated::AppWin;
+
+/// 各页面模块共享的应用状态。
+pub type SharedState = Rc<RefCell<GradingApp>>;
+
+pub fn fmt_time(ts: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(ts).single().map(|d| d.format("%H:%M:%S").to_string()).unwrap_or_default()
+}
+
+pub fn fmt_datetime(ts: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(ts).single().map(|d| d.format("%m-%d %H:%M").to_string()).unwrap_or_default()
+}
+
+/// 分数显示：整数不带小数位，其余最多两位。
+pub fn fmt_num(v: f64) -> String {
+    if v.fract().abs() < 1e-9 {
+        format!("{:.0}", v)
+    } else {
+        format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// 写一条日志（同时进入日志抽屉）。
+pub fn log(app: &mut GradingApp, level: LogLevel, msg: impl Into<String>) {
+    app.log(level, msg);
+}
+
+/// 在窗口顶部显示一条提示，一段时间后自动消失。
+pub fn notice(ui: &AppWin, msg: impl Into<String>, error: bool) {
+    let msg: String = msg.into();
+    ui.set_notice(msg.into());
+    ui.set_notice_error(error);
+    NOTICE_UNTIL.with(|cell| *cell.borrow_mut() = Some(Instant::now() + Duration::from_secs(if error { 7 } else { 4 })));
+}
+
+thread_local! {
+    static NOTICE_UNTIL: RefCell<Option<Instant>> = const { RefCell::new(None) };
+}
+
+/// 把设置里的深浅与风格写进窗口（窗口再把它们同步到 Theme）。
+pub fn sync_theme(ui: &AppWin, app: &GradingApp) {
+    ui.set_theme_dark(app.db.settings.general.theme == Theme::Dark);
+    ui.set_theme_style(match app.db.settings.general.style_key() {
+        "azure" => 1,
+        "violet" => 2,
+        _ => 0,
+    });
+}
+
+fn log_text(app: &GradingApp) -> String {
+    const LIMIT: usize = 400;
+    let skip = app.logs.len().saturating_sub(LIMIT);
+    app.logs.iter().skip(skip).map(|e| {
+        use crate::model::LogLevel::*;
+        let tag = match e.level {
+            Info => "INFO",
+            Ok => "OK",
+            Warn => "WARN",
+            Error => "ERR ",
+        };
+        format!("{} [{}] {}", fmt_time(e.ts), tag, e.message)
+    }).collect::<Vec<_>>().join("\n")
+}
+
+/// 启动 Slint 主窗口。
+pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
+    let ui = AppWin::new()?;
+    ui.set_page(Page::default_index());
+    if let Ok(key) = std::env::var("GRADING_EXAM_START_PAGE") {
+        if let Some(i) = Page::index_of(key.trim()) {
+            ui.set_page(i);
+        }
+    }
+    sync_theme(&ui, &app);
+    ui.set_version_text(env!("CARGO_PKG_VERSION").into());
+    ui.set_log_text(log_text(&app).into());
+    app.log(LogLevel::Info, "Grading_exam 已启动（Slint 界面）");
+
+    let state: SharedState = Rc::new(RefCell::new(app));
+
+    pages::settings::bind(&ui, &state);
+    pages::review::bind(&ui, &state);
+    pages::sheet::bind(&ui, &state);
+    pages::paper::bind(&ui, &state);
+    pages::exam::bind(&ui, &state);
+    pages::browser::bind(&ui, &state);
+    pages::single::bind(&ui, &state);
+    pages::analysis::bind(&ui, &state);
+
+    // 进入初始页面：各页面把数据填进自己的全局属性。
+    {
+        let mut app = state.borrow_mut();
+        for p in pages::ALL {
+            (p.enter)(&ui, &mut app);
+        }
+    }
+
+    ui.on_navigate({
+        let weak = ui.as_weak();
+        let state = state.clone();
+        move |i| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_page(i);
+                let mut app = state.borrow_mut();
+                if let Some(p) = pages::ALL.iter().find(|p| p.index == i) {
+                    (p.enter)(&ui, &mut app);
+                }
+            }
+        }
+    });
+
+    ui.on_toggle_log({
+        let weak = ui.as_weak();
+        let state = state.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let open = !ui.get_log_open();
+                ui.set_log_open(open);
+                if open {
+                    ui.set_log_text(log_text(&state.borrow()).into());
+                }
+            }
+        }
+    });
+
+    ui.on_clear_log({
+        let weak = ui.as_weak();
+        let state = state.clone();
+        move || {
+            state.borrow_mut().logs.clear();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_log_text("".into());
+            }
+        }
+    });
+
+    ui.on_theme_changed({
+        let weak = ui.as_weak();
+        let state = state.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let style = ui.get_theme_style().clamp(0, 2) as usize;
+            let mut app = state.borrow_mut();
+            app.db.settings.general.theme = if ui.get_theme_dark() { Theme::Dark } else { Theme::Light };
+            app.db.settings.general.theme_style = STYLE_KEYS[style].to_string();
+            app.persist();
+        }
+    });
+
+    // 定时器：取回各页面的异步结果、刷新日志与状态栏、让提示条自动消失。
+    let timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(150), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut app = state.borrow_mut();
+            for p in pages::ALL {
+                // 每个页面每拍都调用一次：页面不可见时只处理异步结果，不改写输入框。
+                (p.tick)(&ui, &mut app);
+            }
+            let u = &app.db.usage_totals;
+            let usage = if u.cost_cny > 0.0 { format!("用量 {} tok（约 ¥{:.4}）", u.total, u.cost_cny) } else { format!("用量 {} tok", u.total) };
+            let picks = app.browser.snapshot.picks.len();
+            let logs = log_text(&app);
+            drop(app);
+            ui.set_usage_text(usage.into());
+            ui.set_pick_text(format!("{picks}/3").into());
+            if ui.get_log_open() && logs.as_str() != ui.get_log_text().as_str() {
+                ui.set_log_text(logs.into());
+            }
+            let expired = NOTICE_UNTIL.with(|cell| cell.borrow().is_some_and(|t| Instant::now() >= t));
+            if expired {
+                NOTICE_UNTIL.with(|cell| *cell.borrow_mut() = None);
+                ui.set_notice("".into());
+            }
+        });
+    }
+
+    ui.run()
+}
+
+const STYLE_KEYS: [&str; 3] = ["indigo", "azure", "violet"];
+
+/// 页面索引：与 `.slint` 里的标签顺序一致。
+struct Page;
+
+impl Page {
+    const KEYS: [&'static str; 8] = ["sheet", "paper", "exam", "browser", "single", "review", "analysis", "settings"];
+    fn default_index() -> i32 {
+        7
+    }
+    fn index_of(key: &str) -> Option<i32> {
+        Self::KEYS.iter().position(|k| *k == key).map(|i| i as i32)
+    }
+}

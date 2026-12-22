@@ -1,0 +1,386 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Pill, Heading, Note, Th, Td, Rule } from "../widgets.slint";
+
+// 下面几个结构体的字段都是 Rust 侧预先拼好的显示字符串。
+export struct AnalysisAdviceRow {
+    badge: string,      // 优先 / 关注 / 参考
+    tone: string,       // danger / warn / neutral
+    title: string,
+    detail: string,
+    evidence: string
+}
+
+export struct AnalysisLossRow {
+    point: string,
+    count: string,
+    pct: string
+}
+
+export struct AnalysisTypeRow {
+    kind: string,
+    count: string,
+    rate: string,
+    review: string
+}
+
+export struct AnalysisDistRow {
+    bucket: string,
+    bar: string,        // 「█」字符条
+    count: string
+}
+
+// 学情分析页的数据与回调。Rust 侧通过 AnalysisPage::get(&window) 读写。
+export global AnalysisPage {
+    in property <bool> has-report: false;
+    in property <string> paper-title;
+    in property <string> summary;
+    in property <string> count-text;
+    in property <string> generated;
+    in property <string> export-msg;
+    in property <bool> export-ok: false;
+    in property <[string]> problems;
+    in property <[AnalysisAdviceRow]> advices;
+    // 没有建议时显示的原因；为空表示有建议
+    in property <string> advice-empty;
+    in property <[AnalysisLossRow]> losses;
+    in property <string> loss-empty;
+    in property <[AnalysisTypeRow]> types;
+    in property <[AnalysisDistRow]> dists;
+    in property <string> dist-empty;
+    in property <string> sample-note;
+
+    callback go-paper();
+    callback export-md();
+
+    public pure function tone-fg(t: string) -> color {
+        if t == "danger" { return Theme.danger; }
+        if t == "warn" { return Theme.warning; }
+        return Theme.accent-strong;
+    }
+    public pure function tone-bg(t: string) -> color {
+        if t == "danger" { return Theme.danger-soft; }
+        if t == "warn" { return Theme.warning-soft; }
+        return Theme.accent-soft;
+    }
+}
+
+// 卡片内的浅底区块。
+component Soft inherits Rectangle {
+    background: Theme.surface-2;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+}
+
+// 区块标题：加粗标题 + 灰色说明。
+component SubHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    height: 22px;
+    spacing: 10px;
+    Heading { text: root.title; horizontal-stretch: 0; }
+    if root.note != "" : Text {
+        text: root.note;
+        color: Theme.muted;
+        font-size: 12.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component AnalysisView inherits Rectangle {
+    // ───────────────────────── 没有报告：说明该去哪里产出数据
+    if !AnalysisPage.has-report : ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 28px;
+            padding-top: 8px;
+            alignment: start;
+            Card {
+                height: 300px;
+                VerticalLayout {
+                    padding: 40px;
+                    spacing: 10px;
+                    alignment: center;
+                    Text {
+                        text: "还没有可分析的整卷数据";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Note {
+                        text: "整卷阅卷负责产出数据，学情分析负责解读它。请先在「整卷阅卷」里定义题目、录入成绩并汇总，这里就会出现失分点排序、教学建议与报告导出。";
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        height: 44px;
+                        alignment: center;
+                        padding-top: 12px;
+                        Btn {
+                            label: "去整卷阅卷";
+                            primary: true;
+                            pressed => { AnalysisPage.go-paper(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── 有报告
+    if AnalysisPage.has-report : ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 28px;
+            padding-top: 8px;
+            spacing: 14px;
+            alignment: start;
+
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+                    Note {
+                        text: "本页是对「整卷阅卷」汇总结果的解读，指标口径与该页一致（及格线按归一化得分率 60%）。客观题与主观题的判定方式不同，这里不把它们合并成一个总体准确率。";
+                        color: Theme.warning;
+                    }
+                }
+            }
+
+            // 试卷名、概况与两个按钮
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 12px;
+                    Text {
+                        text: AnalysisPage.paper-title;
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn {
+                        label: "回到整卷阅卷";
+                        pressed => { AnalysisPage.go-paper(); }
+                    }
+                    Btn {
+                        label: "导出学情报告（Markdown）";
+                        primary: true;
+                        pressed => { AnalysisPage.export-md(); }
+                    }
+                }
+                Text {
+                    text: AnalysisPage.summary + " · " + AnalysisPage.count-text;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                if AnalysisPage.export-msg != "" : Text {
+                    text: AnalysisPage.export-msg;
+                    color: AnalysisPage.export-ok ? Theme.success : Theme.danger;
+                    font-size: 12.5px;
+                    overflow: elide;
+                }
+            }
+
+            // 数据质量警告
+            if AnalysisPage.problems.length > 0 : Soft {
+                background: Theme.warning-soft;
+                border-color: Theme.warning;
+                VerticalLayout {
+                    padding: 12px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 4px;
+                    Text {
+                        text: "本次数据存在问题，先处理数据再看下面的结论：";
+                        color: Theme.warning;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                    }
+                    for p in AnalysisPage.problems : Text {
+                        text: "• " + p;
+                        color: Theme.warning;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // 教学建议
+            Soft {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    SubHead { title: "教学建议"; note: "每条都附带数据依据"; }
+                    if AnalysisPage.advice-empty != "" : Note { text: AnalysisPage.advice-empty; }
+                    for a in AnalysisPage.advices : VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 8px;
+                            Pill {
+                                text: a.badge;
+                                fg: AnalysisPage.tone-fg(a.tone);
+                                bg: AnalysisPage.tone-bg(a.tone);
+                            }
+                            Text {
+                                text: a.title;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: a.detail;
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "依据：" + a.evidence;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // 失分点排行（左）与分层统计（右）
+            HorizontalLayout {
+                spacing: 14px;
+
+                Soft {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        SubHead { title: "失分点排行"; note: "按出现次数"; }
+                        if AnalysisPage.loss-empty != "" : Note { text: AnalysisPage.loss-empty; }
+                        if AnalysisPage.loss-empty == "" : HorizontalLayout {
+                            height: 24px;
+                            spacing: 12px;
+                            Th { text: "失分点"; }
+                            Th { text: "次数"; min-width: 56px; max-width: 56px; horizontal-alignment: right; }
+                            Th { text: "占比"; min-width: 56px; max-width: 56px; horizontal-alignment: right; }
+                        }
+                        for l in AnalysisPage.losses : HorizontalLayout {
+                            height: 28px;
+                            spacing: 12px;
+                            Td {
+                                text: l.point;
+                                color: Theme.text;
+                            }
+                            Td {
+                                text: l.count;
+                                min-width: 56px;
+                                max-width: 56px;
+                                horizontal-alignment: right;
+                            }
+                            Td {
+                                text: l.pct;
+                                color: Theme.muted;
+                                min-width: 56px;
+                                max-width: 56px;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+                }
+
+                // 分层统计只有四列，宽度封顶，多出来的空间留给左边的失分点（那一列的文字更长）。
+                Soft {
+                    max-width: 420px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        SubHead { title: "分层统计"; note: "只含本次出现过的题型"; }
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 12px;
+                            Th { text: "题型"; }
+                            Th { text: "题次数"; min-width: 64px; max-width: 64px; horizontal-alignment: right; }
+                            Th { text: "平均得分率"; min-width: 84px; max-width: 84px; horizontal-alignment: right; }
+                            Th { text: "需复核率"; min-width: 72px; max-width: 72px; horizontal-alignment: right; }
+                        }
+                        for t in AnalysisPage.types : HorizontalLayout {
+                            height: 28px;
+                            spacing: 12px;
+                            Td { text: t.kind; }
+                            Td { text: t.count; min-width: 64px; max-width: 64px; horizontal-alignment: right; }
+                            Td { text: t.rate; min-width: 84px; max-width: 84px; horizontal-alignment: right; }
+                            Td {
+                                text: t.review;
+                                color: Theme.muted;
+                                min-width: 72px;
+                                max-width: 72px;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        if AnalysisPage.types.length == 0 : Note { text: "暂无题型数据。"; }
+                        Rule { }
+                        Note { text: AnalysisPage.sample-note; }
+                    }
+                }
+            }
+
+            // 分数分布
+            Soft {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    SubHead { title: "分数分布"; note: "按得分率分箱，跨满分制可比"; }
+                    if AnalysisPage.dist-empty != "" : Note { text: AnalysisPage.dist-empty; }
+                    for d in AnalysisPage.dists : HorizontalLayout {
+                        height: 24px;
+                        spacing: 12px;
+                        Text {
+                            text: d.bucket;
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            min-width: 84px;
+                            max-width: 84px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: d.bar;
+                            color: Theme.accent;
+                            font-size: 12px;
+                            font-family: "Consolas";
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: d.count;
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+
+            Text {
+                text: AnalysisPage.generated;
+                color: Theme.faint;
+                font-size: 12px;
+            }
+            Rectangle { height: 8px; }
+        }
+    }
+}

@@ -1,0 +1,751 @@
+// 整卷阅卷页：诚实声明 → 试卷与题目 → 粘贴成绩录入 → 批量答卷图片 → 整卷报告。
+// 页面上所有会变的文字都在 Rust 侧（src/ui_slint/pages/paper.rs）拼好；这里只负责布局、绑定与回调。
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Input, Select, Field, Heading, Note, Caption, Th, Td, Rule } from "../widgets.slint";
+
+// ── 行结构：字段全部是显示用的文本，由 Rust 预先格式化。
+// 名字都带 Paper 前缀：别的页面也导出了 TypeRow / LossRow / DistRow，同名类型会让
+// Slint 生成器给 Rust 侧的类型名加数字后缀（TypeRow2、LossRow3…），后缀随导入顺序变化。
+// 题目定义表的一行（只读显示；修改走表格下方的编辑区）。
+export struct PaperQuestion {
+    id: string,
+    kind: string,
+    full-score: string,
+    // "参考答案：B" 或 "评分要点：……"；没填时是提示文字
+    basis: string,
+    // 客观题没填参考答案：无法本地比对，会改由 AI 评分
+    basis-warn: bool,
+    // 至少保留一题，所以只剩一题时不允许删除
+    removable: bool,
+}
+
+// 已选的答卷图片
+export struct PaperImageRow {
+    name: string,
+    size: string,
+}
+
+// 分数分布的一箱
+export struct PaperDistRow {
+    bucket: string,
+    bar: string,
+    count: string,
+}
+
+// 按题型分层统计的一行
+export struct PaperTypeRow {
+    kind: string,
+    count: string,
+    rate: string,
+    review: string,
+}
+
+// 高频失分点
+export struct PaperLossRow {
+    point: string,
+    count: string,
+}
+
+// 学生成绩表的一行
+export struct PaperStudentRow {
+    name: string,
+    exam-no: string,
+    total: string,
+    review: string,
+    // 有「待评」题目：这些题还没有分数，总分偏低
+    pending: bool,
+    // 有需要复核的题目
+    flagged: bool,
+}
+
+// ── 提示块：左侧 3px 色条 + 逐行文字。kind：info / warn / danger / ok
+component AlertBox inherits Rectangle {
+    in property <string> kind;
+    in property <string> title-text;
+    in property <[string]> lines;
+
+    function tone() -> color {
+        if root.kind == "danger" { return Theme.danger; }
+        if root.kind == "warn" { return Theme.warning; }
+        if root.kind == "ok" { return Theme.success; }
+        return Theme.accent-strong;
+    }
+    function wash() -> color {
+        if root.kind == "danger" { return Theme.danger-soft; }
+        if root.kind == "warn" { return Theme.warning-soft; }
+        if root.kind == "ok" { return Theme.success-soft; }
+        return Theme.accent-soft;
+    }
+
+    background: root.wash();
+    border-radius: 8px;
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 0px;
+        spacing: 12px;
+        Rectangle {
+            width: 3px;
+            background: root.tone();
+            border-top-left-radius: 8px;
+            border-bottom-left-radius: 8px;
+        }
+        VerticalLayout {
+            spacing: 3px;
+            alignment: start;
+            if root.title-text != "" : Text {
+                text: root.title-text;
+                color: root.tone();
+                font-size: 12.5px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            for line in root.lines : Text {
+                text: line;
+                color: root.tone();
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// ── 报告总览里的一个指标：小标签 + 大数字
+component Metric inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+
+    background: Theme.surface-2;
+    border-radius: 8px;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 10px;
+        spacing: 4px;
+        Text {
+            text: root.label;
+            color: Theme.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: Theme.text;
+            font-size: 19px;
+            font-weight: 600;
+            overflow: elide;
+        }
+    }
+}
+
+// 表格的斑马纹底色
+component RowBg inherits Rectangle {
+    in property <int> index;
+    border-radius: 6px;
+    background: mod(root.index, 2) == 1 ? Theme.surface-2 : transparent;
+}
+
+// 整卷阅卷页的状态与回调。Rust 侧通过 PaperPage::get(&window) 读写。
+export global PaperPage {
+    // ── 诚实声明（逐行）
+    in property <[string]> disclaimer;
+
+    // ── 试卷与题目
+    in-out property <string> title;
+    in property <[PaperQuestion]> questions;
+    in property <string> questions-note;
+    // 正在编辑的题目下标；-1 表示编辑区收起
+    in-out property <int> q-edit-index: -1;
+    in property <string> q-edit-heading;
+    in-out property <string> q-edit-id;
+    // 0 选择 / 1 判断 / 2 填空 / 3 简答 / 4 计算 / 5 论述
+    in-out property <int> q-edit-kind;
+    in-out property <string> q-edit-full;
+    in-out property <string> q-edit-ref;
+    in-out property <string> q-edit-points;
+    in property <string> q-edit-error;
+
+    // ── 粘贴成绩录入
+    in-out property <string> scores-text;
+    in property <string> entry-hint;
+    in property <[string]> entry-errors;
+    in property <[string]> entry-warnings;
+    in property <string> entry-summary;
+    // ok / warn
+    in property <string> entry-summary-kind;
+
+    // ── 批量答卷图片
+    in property <[PaperImageRow]> images;
+    in property <string> images-note;
+    in property <bool> batch-busy: false;
+    in property <string> batch-log;
+
+    // ── 整卷报告
+    in property <bool> has-report: false;
+    in property <string> rep-title;
+    in property <[string]> rep-warnings;
+    in property <string> rep-count;
+    in property <string> rep-average;
+    in property <string> rep-range;
+    in property <string> rep-pass;
+    in property <string> rep-full;
+    in property <[PaperDistRow]> rep-dist;
+    in property <[PaperTypeRow]> rep-types;
+    in property <[PaperLossRow]> rep-loss;
+    in property <string> rep-loss-note;
+    in property <[PaperStudentRow]> rep-students;
+    in property <string> export-msg;
+    in property <bool> export-ok: false;
+    in property <string> export-dir-note;
+    // 「清空结果」已经点过一次，等用户再点一次确认；几秒不动会自动取消
+    in-out property <bool> clear-armed: false;
+
+    callback add-question();
+    callback edit-question(int);
+    callback save-question();
+    callback cancel-edit();
+    callback remove-question(int);
+    callback fill-example();
+    callback clear-scores();
+    callback parse-scores();
+    callback add-images();
+    callback try-first();
+    callback recognize-all();
+    callback remove-image(int);
+    callback export-excel();
+    callback export-markdown();
+    callback open-export-dir();
+    callback rebuild();
+    callback clear-results();
+}
+
+export component PaperView inherits Rectangle {
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 28px;
+            padding-top: 8px;
+            spacing: 16px;
+            alignment: start;
+
+            // ───────────────────────── 诚实声明
+            AlertBox {
+                kind: "info";
+                lines: PaperPage.disclaimer;
+            }
+
+            // ───────────────────────── 试卷与题目
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Heading { text: "试卷与题目"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Caption { text: PaperPage.questions-note; }
+                        Btn { label: "添加题目"; pressed => { PaperPage.add-question(); } }
+                    }
+                    Field {
+                        height: 56px;
+                        label: "试卷标题";
+                        Input {
+                            text <=> PaperPage.title;
+                            placeholder: "例如：高一数学第一次月考";
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 28px;
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        Th { width: 76px; text: "题号"; }
+                        Th { width: 64px; text: "题型"; }
+                        Th { width: 64px; text: "满分"; }
+                        Th { text: "参考答案（客观题） / 评分要点（主观题）"; }
+                        Rectangle { width: 132px; }
+                    }
+                    for q[i] in PaperPage.questions : RowBg {
+                        height: 40px;
+                        index: i;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            // 行内按钮比行矮：布局里固定高度的元素默认贴顶，用上下内边距把内容区收到 26px 居中。
+                            padding-top: 7px;
+                            padding-bottom: 7px;
+                            spacing: 8px;
+                            Td {
+                                width: 76px;
+                                text: q.id;
+                                font-family: "Cascadia Mono";
+                                font-size: 12.5px;
+                            }
+                            Td { width: 64px; text: q.kind; }
+                            Td {
+                                width: 64px;
+                                text: q.full-score;
+                                font-family: "Cascadia Mono";
+                                font-size: 12.5px;
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                Text {
+                                    width: parent.width;
+                                    text: q.basis;
+                                    color: q.basis-warn ? Theme.warning : Theme.text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            Btn {
+                                label: "编辑";
+                                height: 26px;
+                                active: PaperPage.q-edit-index != i;
+                                pressed => { PaperPage.edit-question(i); }
+                            }
+                            Btn {
+                                label: "删除";
+                                danger: true;
+                                height: 26px;
+                                active: q.removable;
+                                pressed => { PaperPage.remove-question(i); }
+                            }
+                        }
+                    }
+                    // 编辑区：把要改的题目复制到 PaperPage 的草稿属性上，保存时才写回。
+                    if PaperPage.q-edit-index >= 0 : Rectangle {
+                        border-radius: 8px;
+                        background: Theme.surface-2;
+                        border-width: 1px;
+                        border-color: Theme.stroke;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            Text {
+                                text: PaperPage.q-edit-heading;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                height: 56px;
+                                spacing: 14px;
+                                Field { label: "题号"; Input { text <=> PaperPage.q-edit-id; placeholder: "如 Q3"; mono: true; } }
+                                Field { label: "题型"; Select { options: ["选择", "判断", "填空", "简答", "计算", "论述"]; current <=> PaperPage.q-edit-kind; } }
+                                Field { label: "满分"; Input { text <=> PaperPage.q-edit-full; placeholder: "如 10 或 7.5"; mono: true; } }
+                            }
+                            if PaperPage.q-edit-kind <= 2 : Field {
+                                label: "参考答案（客观题：识别到的作答在本地与它比对，不消耗 token）";
+                                height: 56px;
+                                Input { text <=> PaperPage.q-edit-ref; placeholder: "如 B / 对 / 3（不填则该题改由 AI 评分）"; }
+                            }
+                            if PaperPage.q-edit-kind > 2 : Field {
+                                label: "评分要点（主观题：AI 评分的依据）";
+                                height: 56px;
+                                Input { text <=> PaperPage.q-edit-points; placeholder: "用；分隔，可留空（缺失时 AI 评分依据不足）"; }
+                            }
+                            if PaperPage.q-edit-error != "" : Text {
+                                text: PaperPage.q-edit-error;
+                                color: Theme.danger;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 8px;
+                                alignment: start;
+                                Btn { label: "保存"; primary: true; pressed => { PaperPage.save-question(); } }
+                                Btn { label: "取消"; pressed => { PaperPage.cancel-edit(); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ───────────────────────── 粘贴成绩录入
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "粘贴成绩录入"; }
+                    Note { text: PaperPage.entry-hint; }
+                    Rectangle {
+                        height: 150px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: scores-input.has-focus ? Theme.accent : Theme.stroke-strong;
+                        background: Theme.surface;
+                        scores-input := TextInput {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 24px;
+                            height: parent.height - 16px;
+                            text <=> PaperPage.scores-text;
+                            single-line: false;
+                            wrap: word-wrap;
+                            color: Theme.text;
+                            font-family: "Cascadia Mono";
+                            font-size: 13px;
+                        }
+                        if PaperPage.scores-text == "" : Text {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 24px;
+                            text: "在这里粘贴成绩，每行一名学生。\n也可以点下面的「填入格式示例」照着改。";
+                            color: Theme.faint;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn { label: "填入格式示例"; pressed => { PaperPage.fill-example(); } }
+                        Btn { label: "清空"; active: PaperPage.scores-text != ""; pressed => { PaperPage.clear-scores(); } }
+                        Btn { label: "解析并生成成绩"; primary: true; pressed => { PaperPage.parse-scores(); } }
+                    }
+                    if PaperPage.entry-errors.length > 0 : AlertBox {
+                        kind: "danger";
+                        lines: PaperPage.entry-errors;
+                    }
+                    if PaperPage.entry-warnings.length > 0 : AlertBox {
+                        kind: "warn";
+                        lines: PaperPage.entry-warnings;
+                    }
+                    if PaperPage.entry-summary != "" : Text {
+                        text: PaperPage.entry-summary;
+                        color: PaperPage.entry-summary-kind == "warn" ? Theme.warning : Theme.success;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ───────────────────────── 批量答卷图片
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "批量答卷图片"; }
+                    Note {
+                        text: "每张图片识别为一名学生（姓名或考号识别不到时用文件名）。客观题在本地与参考答案比对，其余题目交给 AI 评分；识别失败或 AI 没有给出有效评分的题目会标为「待评」，不会被当成本题得了 0 分。软件里目前没有给「待评」题目补分的入口，请在成绩表里记下后自行处理。";
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn { label: "添加答卷图片…"; active: !PaperPage.batch-busy; pressed => { PaperPage.add-images(); } }
+                        Btn { label: "先试一张"; active: !PaperPage.batch-busy && PaperPage.images.length > 0; pressed => { PaperPage.try-first(); } }
+                        Btn {
+                            label: PaperPage.batch-busy ? "识别中…" : "识别全部";
+                            primary: true;
+                            active: !PaperPage.batch-busy && PaperPage.images.length > 0;
+                            pressed => { PaperPage.recognize-all(); }
+                        }
+                        if PaperPage.batch-busy : Text {
+                            text: "正在逐张调用视觉模型，进度见下方日志";
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if PaperPage.images.length > 0 : VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: PaperPage.images-note;
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                            overflow: elide;
+                        }
+                        for img[i] in PaperPage.images : RowBg {
+                            height: 32px;
+                            index: i;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                spacing: 10px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        width: parent.width;
+                                        text: img.name;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                Text {
+                                    text: img.size;
+                                    color: Theme.muted;
+                                    font-size: 12.5px;
+                                    font-family: "Cascadia Mono";
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Btn {
+                                    label: "移除";
+                                    height: 24px;
+                                    active: !PaperPage.batch-busy;
+                                    pressed => { PaperPage.remove-image(i); }
+                                }
+                            }
+                        }
+                    }
+                    if PaperPage.batch-log != "" : Rectangle {
+                        height: 148px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: Theme.stroke;
+                        background: Theme.surface-2;
+                        log-sv := ScrollView {
+                            Text {
+                                x: 10px;
+                                y: 8px;
+                                width: log-sv.visible-width - 20px;
+                                text: PaperPage.batch-log;
+                                color: Theme.muted;
+                                font-family: "Cascadia Mono";
+                                font-size: 12px;
+                                wrap: char-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ───────────────────────── 整卷报告
+            if !PaperPage.has-report : Card {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 6px;
+                    Text {
+                        text: "还没有汇总结果";
+                        color: Theme.text;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "定义题目 → 粘贴成绩并点「解析并生成成绩」，或者添加答卷图片识别。有结果后这里会出现统计，并可导出 Excel 或 Markdown。";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if PaperPage.has-report : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Heading { text: "整卷报告"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Btn { label: "重新汇总"; pressed => { PaperPage.rebuild(); } }
+                        Btn {
+                            // 清空后图片识别的结果只能重新识别（会再花 token），所以要点两次。
+                            label: PaperPage.clear-armed ? "再点一次确认清空" : "清空结果";
+                            danger: true;
+                            pressed => { PaperPage.clear-results(); }
+                        }
+                    }
+                    Caption { text: PaperPage.rep-title; }
+                    if PaperPage.rep-warnings.length > 0 : AlertBox {
+                        kind: "warn";
+                        lines: PaperPage.rep-warnings;
+                    }
+                    HorizontalLayout {
+                        height: 74px;
+                        spacing: 12px;
+                        Metric { label: "人数"; value: PaperPage.rep-count; }
+                        Metric { label: "平均分"; value: PaperPage.rep-average; }
+                        Metric { label: "最高 / 最低"; value: PaperPage.rep-range; }
+                        Metric { label: "及格率（得分率 ≥ 60%）"; value: PaperPage.rep-pass; }
+                        Metric { label: "满分基准"; value: PaperPage.rep-full; }
+                    }
+                    Rule {}
+                    Text {
+                        text: "分数分布（按得分率分箱，跨满分制可比）";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    if PaperPage.rep-dist.length == 0 : Text {
+                        text: "暂无分布数据（还没有可用的成绩）";
+                        color: Theme.muted;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    for d in PaperPage.rep-dist : HorizontalLayout {
+                        height: 22px;
+                        spacing: 12px;
+                        Text {
+                            width: 88px;
+                            text: d.bucket;
+                            color: Theme.text;
+                            font-family: "Cascadia Mono";
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            horizontal-stretch: 0;
+                            text: d.bar;
+                            color: Theme.accent;
+                            font-family: "Cascadia Mono";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: d.count;
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            font-family: "Cascadia Mono";
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rule {}
+                    Text {
+                        text: "分层统计（按题型）— 客观题与主观题不合并成一个准确率";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        height: 26px;
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        Th { width: 120px; text: "题型"; }
+                        Th { width: 110px; text: "题次数"; }
+                        Th { text: "平均得分率"; }
+                        Th { width: 110px; text: "需复核率"; }
+                    }
+                    if PaperPage.rep-types.length == 0 : Text {
+                        text: "暂无按题型的统计数据";
+                        color: Theme.muted;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    for t[i] in PaperPage.rep-types : RowBg {
+                        height: 30px;
+                        index: i;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 8px;
+                            Td { width: 120px; text: t.kind; }
+                            Td { width: 110px; text: t.count; font-family: "Cascadia Mono"; font-size: 12.5px; }
+                            Td { text: t.rate; font-family: "Cascadia Mono"; font-size: 12.5px; }
+                            Td { width: 110px; text: t.review; font-family: "Cascadia Mono"; font-size: 12.5px; }
+                        }
+                    }
+                    Rule {}
+                    Text {
+                        text: "高频失分点";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Note { text: PaperPage.rep-loss-note; }
+                    for l in PaperPage.rep-loss : HorizontalLayout {
+                        height: 24px;
+                        spacing: 10px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            Text {
+                                width: parent.width;
+                                text: l.point;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: l.count;
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rule {}
+                    ScrollView {
+                        height: Math.min(420px, 30px + 28px * PaperPage.rep-students.length);
+                        VerticalLayout {
+                            spacing: 0px;
+                            alignment: start;
+                            HorizontalLayout {
+                                height: 30px;
+                                padding-left: 10px;
+                                padding-right: 4px;
+                                spacing: 8px;
+                                Th { width: 140px; text: "姓名"; }
+                                Th { width: 130px; text: "考号"; }
+                                Th { width: 260px; text: "总分 / 满分"; }
+                                Th { text: "需复核题数"; }
+                            }
+                            for s[i] in PaperPage.rep-students : RowBg {
+                                height: 28px;
+                                index: i;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 4px;
+                                    spacing: 8px;
+                                    Td { width: 140px; text: s.name; }
+                                    Td { width: 130px; text: s.exam-no; font-family: "Cascadia Mono"; font-size: 12.5px; }
+                                    Td {
+                                        width: 260px;
+                                        text: s.total;
+                                        color: s.pending ? Theme.warning : Theme.text;
+                                        font-family: "Cascadia Mono";
+                                        font-size: 12.5px;
+                                    }
+                                    Td {
+                                        text: s.review;
+                                        color: s.flagged ? Theme.warning : Theme.muted;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rule {}
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn { label: "导出 Excel"; primary: true; pressed => { PaperPage.export-excel(); } }
+                        Btn { label: "导出 Markdown"; pressed => { PaperPage.export-markdown(); } }
+                        Btn { label: "打开导出目录"; pressed => { PaperPage.open-export-dir(); } }
+                    }
+                    if PaperPage.export-msg != "" : Text {
+                        text: PaperPage.export-msg;
+                        color: PaperPage.export-ok ? Theme.success : Theme.danger;
+                        font-size: 12.5px;
+                        wrap: char-wrap;
+                    }
+                    Text {
+                        text: PaperPage.export-dir-note;
+                        color: Theme.muted;
+                        font-size: 12.5px;
+                        wrap: char-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

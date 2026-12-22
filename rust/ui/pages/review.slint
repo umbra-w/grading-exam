@@ -1,0 +1,196 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Pill, Input, Field, Heading, Note } from "../widgets.slint";
+
+// 当前展开的那条复核记录的编辑草稿。放在全局里，列表项内的输入框可以直接双向绑定。
+export global ReviewDraft {
+    in-out property <string> open-id;
+    in-out property <string> score;
+    in-out property <string> by;
+    in-out property <string> note;
+}
+
+export struct ReviewItem {
+    id: string,
+    title: string,
+    subject: string,
+    status: string,
+    status-kind: string,     // amber / blue / green / gray
+    reasons: string,
+    score-text: string,
+    comment: string,
+    open: bool,
+}
+
+// 复核页的列表数据与回调。Rust 侧通过 ReviewPage::get(&window) 读写。
+export global ReviewPage {
+    // 当前展开条目的评分点（点一下可翻转命中状态）。
+    in property <string> hit-title;
+    in property <[string]> hit-points;
+    in property <string> missed-title;
+    in property <[string]> missed-points;
+    callback review-toggle-point(string, bool);
+    // ── 复核页
+    in property <[ReviewItem]> review-items;
+    in property <string> review-summary;
+    callback review-toggle(string);
+    callback review-act(string, string);
+}
+
+export component ReviewCard inherits Card {
+    in property <ReviewItem> item;
+    in property <bool> expanded: false;
+    callback toggle(string);
+    callback act(string, string);   // 动作, 条目 id
+    callback toggle-point(string, bool);
+
+    function tone(kind: string) -> color {
+        if kind == "amber" { return Theme.warning; }
+        if kind == "blue" { return Theme.accent; }
+        if kind == "green" { return Theme.success; }
+        return Theme.muted;
+    }
+
+    VerticalLayout {
+        padding: 16px;
+        padding-right: 18px;
+        padding-left: 18px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Pill {
+                text: root.item.status;
+                fg: root.tone(root.item.status-kind);
+                bg: root.item.status-kind == "amber" ? Theme.warning-soft : root.item.status-kind == "blue" ? Theme.accent-soft : root.item.status-kind == "green" ? Theme.success-soft : Theme.surface-2;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Btn {
+                label: root.expanded ? "收起" : "处理";
+                active: true;
+                pressed => { root.toggle(root.item.id); }
+            }
+        }
+        if root.item.subject != "" : Text {
+            text: root.item.subject;
+            color: Theme.muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        if root.item.reasons != "" : Text {
+            text: root.item.reasons;
+            color: Theme.warning;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.score-text;
+            color: Theme.muted;
+            font-size: 12.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.item.comment != "" : Note { text: "模型评语：" + root.item.comment; }
+
+        if root.expanded : Rectangle {
+            VerticalLayout {
+                padding-top: 10px;
+                spacing: 8px;
+                Rectangle { height: 1px; background: Theme.stroke; }
+                Text { text: ReviewPage.hit-title; color: Theme.text; font-size: 12.5px; font-weight: 600; }
+                for pt in ReviewPage.hit-points : Btn {
+                    label: "✓ " + pt;
+                    horizontal-stretch: 0;
+                    height: 28px;
+                    pressed => { root.toggle-point(pt, false); }
+                }
+                Text { text: ReviewPage.missed-title; color: Theme.text; font-size: 12.5px; font-weight: 600; }
+                for pt in ReviewPage.missed-points : Btn {
+                    label: "✗ " + pt;
+                    horizontal-stretch: 0;
+                    height: 28px;
+                    pressed => { root.toggle-point(pt, true); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 58px;
+                    Field {
+                        label: "修正后分数";
+                        Input { text <=> ReviewDraft.score; mono: true; }
+                    }
+                    Field {
+                        label: "复核人（选填）";
+                        Input { text <=> ReviewDraft.by; }
+                    }
+                }
+                Field {
+                    label: "修正理由（选填，建议填写）";
+                    height: 58px;
+                    Input { text <=> ReviewDraft.note; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    height: 32px;
+                    Btn { label: "保存修正"; primary: true; pressed => { root.act("save", root.item.id); } }
+                    Btn { label: "确认模型没错"; pressed => { root.act("confirm", root.item.id); } }
+                    Btn { label: "排除（不参与统计）"; pressed => { root.act("exclude", root.item.id); } }
+                    Btn { label: "移除"; danger: true; pressed => { root.act("remove", root.item.id); } }
+                }
+            }
+        }
+    }
+}
+
+export component ReviewView inherits Rectangle {
+    ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        padding: 28px;
+                        padding-top: 8px;
+                        spacing: 12px;
+                        alignment: start;
+                        Card {
+                            VerticalLayout {
+                                padding: 16px;
+                                padding-right: 20px;
+                                padding-left: 20px;
+                                spacing: 8px;
+                                Heading { text: "复核队列"; }
+                                Note { text: "AI 拿不准的分数会进入这里。队列里的分数已经存在，但还没有经过人工确认。"; }
+                                Text { text: ReviewPage.review-summary; color: Theme.muted; font-size: 12.5px; }
+                            }
+                        }
+                        if ReviewPage.review-items.length == 0 : Card {
+                            height: 150px;
+                            Text {
+                                text: "队列是空的。AI 评分的置信度偏低、输出有告警或多次评分不一致时，会自动进入这里。";
+                                color: Theme.muted;
+                                font-size: 13px;
+                wrap: word-wrap;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width - 80px;
+                                x: 40px;
+                            }
+                        }
+                        for item in ReviewPage.review-items : ReviewCard {
+                            item: item;
+                            expanded: ReviewDraft.open-id == item.id;
+                            toggle(id) => { ReviewPage.review-toggle(id); }
+                            toggle-point(pt, hit) => { ReviewPage.review-toggle-point(pt, hit); }
+                            act(op, id) => { ReviewPage.review-act(op, id); }
+                        }
+                    }
+                }
+}

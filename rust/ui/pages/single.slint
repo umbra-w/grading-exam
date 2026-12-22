@@ -1,0 +1,587 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Pill, Input, Select, Field, Heading, Note } from "../widgets.slint";
+
+// 已添加的答案截图。图片数据留在 Rust 侧，界面只显示文件名与大小。
+export struct SingleImageRow {
+    name: string,
+    size: string
+}
+
+// 智能阅卷页（单题试评）的表单、结果与回调。Rust 侧通过 SinglePage::get(&window) 读写。
+export global SinglePage {
+    // ── 表单（进入页面时从 app.single 填入；发起任务前由 Rust 收回）
+    // 0 选择 / 1 判断 / 2 填空 走本地比对；3 简答 / 4 计算 / 5 论述 走 AI 评分
+    in-out property <int> qtype: 3;
+    in-out property <string> full-score-text: "10";
+    // 0 手动输入 / 1 上传试卷文件（AI 解析后回到 0）
+    in-out property <int> input-mode: 0;
+    in-out property <string> stem;
+    in-out property <string> reference-answer;
+    in-out property <string> scoring-points;
+    in-out property <string> paper-file-name;
+    in-out property <string> raw-paper-text;
+    in-out property <string> student-name;
+    in-out property <string> student-exam-no;
+    in-out property <string> student-answer;
+    // 多次评分轮数的下拉框索引：0 → 2 轮，3 → 5 轮
+    in-out property <int> runs-idx: 1;
+
+    // ── 只读状态（全部由 Rust 预先拼好）
+    in property <[SingleImageRow]> shots;
+    in property <bool> busy: false;
+    in property <string> last-error;
+    in property <string> hint;
+    // 本地比对结果
+    in property <bool> obj-visible: false;
+    in property <string> obj-score;
+    in property <string> obj-verdict;
+    in property <string> obj-tone;          // ok / warn / danger
+    in property <string> obj-reason;
+    in property <string> obj-norm;
+    // AI 评分结果
+    in property <bool> grade-visible: false;
+    in property <string> grade-score;
+    in property <string> grade-meta;        // 置信度 · 模型 · 用量
+    in property <bool> grade-review: false; // 模型自己建议人工复核
+    in property <bool> grade-ungradable: false;
+    in property <string> grade-paper-state;
+    in property <string> grade-comment;
+    in property <[string]> hit-points;
+    in property <[string]> missed-points;
+    in property <string> grade-ensemble;
+    in property <bool> ensemble-ok: false;
+    in property <[string]> grade-warnings;
+    // AI 解析 / 优化返回的原文
+    in property <bool> raw-visible: false;
+    in property <string> raw-title;
+    in property <string> raw-text;
+
+    // ── 由表单直接算出的按钮可用条件（界面即时响应；Rust 在回调里还会再校验一次）
+    out property <bool> has-answer: student-answer != "" || shots.length > 0;
+    out property <bool> can-grade: !busy && has-answer && stem != "";
+    // 本地比对只对「客观题 + 已填标准答案 + 没有截图」开放
+    out property <bool> is-obj: qtype <= 2 && reference-answer != "" && shots.length == 0;
+
+    callback pick-paper-file();
+    callback parse-paper();
+    callback optimize();
+    callback add-shots();
+    callback remove-shot(int);
+    callback grade();
+    callback grade-local();
+    callback grade-multi();
+
+    // 语义色：ok 绿 / warn 琥珀 / danger 红 / 其它 主题色
+    public pure function tone-fg(t: string) -> color {
+        if t == "ok" { return Theme.success; }
+        if t == "warn" { return Theme.warning; }
+        if t == "danger" { return Theme.danger; }
+        return Theme.accent-strong;
+    }
+    public pure function tone-bg(t: string) -> color {
+        if t == "ok" { return Theme.success-soft; }
+        if t == "warn" { return Theme.warning-soft; }
+        if t == "danger" { return Theme.danger-soft; }
+        return Theme.accent-soft;
+    }
+}
+
+// 多行输入框：与 widgets 的 Input 同一套外观，自动换行，带占位文字。
+component MultiLine inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+    background: Theme.surface;
+    clip: true;
+    input := TextInput {
+        x: 10px;
+        y: 7px;
+        width: parent.width - 20px;
+        height: parent.height - 14px;
+        text <=> root.text;
+        single-line: false;
+        wrap: word-wrap;
+        color: Theme.text;
+        font-size: 13.5px;
+        font-family: "Microsoft YaHei UI";
+    }
+    if root.text == "" && !input.has-focus : Text {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 24px;
+        height: parent.height - 16px;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: 13.5px;
+        wrap: word-wrap;
+    }
+}
+
+// 卡片内的浅底小区块（结果区、提示条）。
+component Soft inherits Rectangle {
+    background: Theme.surface-2;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+}
+
+export component SingleView inherits Rectangle {
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 28px;
+            padding-top: 8px;
+            spacing: 14px;
+            alignment: start;
+
+            Note {
+                text: "客观题（选择 / 判断 / 填空）走本地比对：零网络、零 token、结果可复现。主观题（简答 / 计算 / 论述）走 AI 评分：消耗 token，返回置信度与复核建议。两条路径分开，是为了让你清楚每次操作花了什么。";
+            }
+
+            HorizontalLayout {
+                spacing: 16px;
+
+                // ───────────────────────── 左列：① 评分标准、② 学生答案
+                VerticalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    // ── ① 评分标准
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            Heading { text: "① 评分标准"; }
+                            HorizontalLayout {
+                                height: 62px;
+                                spacing: 14px;
+                                Field {
+                                    label: "题型";
+                                    Select {
+                                        options: ["选择（本地比对）", "判断（本地比对）", "填空（本地比对）", "简答（AI 评分）", "计算（AI 评分）", "论述（AI 评分）"];
+                                        current <=> SinglePage.qtype;
+                                    }
+                                }
+                                Field {
+                                    label: "满分";
+                                    Input { text <=> SinglePage.full-score-text; placeholder: "10"; mono: true; }
+                                }
+                                Field {
+                                    label: "录入方式";
+                                    Select {
+                                        options: ["手动输入", "上传试卷文件"];
+                                        current <=> SinglePage.input-mode;
+                                    }
+                                }
+                            }
+
+                            if SinglePage.input-mode == 0 : VerticalLayout {
+                                spacing: 12px;
+                                Field {
+                                    label: "题干";
+                                    height: 92px;
+                                    MultiLine {
+                                        text <=> SinglePage.stem;
+                                        placeholder: "例如：求碳酸钙（CaCO₃）的摩尔质量，写出计算过程。";
+                                    }
+                                }
+                                Field {
+                                    label: "参考答案（客观题请填标准答案）";
+                                    height: 76px;
+                                    MultiLine { text <=> SinglePage.reference-answer; placeholder: "完整的参考答案"; }
+                                }
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        height: 26px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: "得分点（每行一个）";
+                                            color: Theme.text;
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Btn {
+                                            label: SinglePage.busy ? "处理中…" : "AI 智能扩充细则";
+                                            height: 26px;
+                                            active: !SinglePage.busy && SinglePage.scoring-points != "";
+                                            pressed => { SinglePage.optimize(); }
+                                        }
+                                    }
+                                    MultiLine {
+                                        height: 132px;
+                                        text <=> SinglePage.scoring-points;
+                                        placeholder: "每行一个得分点，例如：\n写出 M(CaCO₃) = 40+12+16×3 的算式\n正确计算得 100\n标注单位 g/mol";
+                                    }
+                                }
+                            }
+
+                            if SinglePage.input-mode == 1 : VerticalLayout {
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    height: 32px;
+                                    spacing: 10px;
+                                    Btn { label: "选择试卷文件…"; pressed => { SinglePage.pick-paper-file(); } }
+                                    Text {
+                                        text: SinglePage.paper-file-name == "" ? "尚未选择文件" : "已读取：" + SinglePage.paper-file-name;
+                                        color: Theme.muted;
+                                        font-size: 12.5px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                Note { text: "支持 .txt / .md / .docx / 文字版 .pdf。扫描件 PDF 会被明确拒绝，不会返回空文本。也可以不选文件，直接在下面粘贴试卷文本。"; }
+                                MultiLine {
+                                    height: 150px;
+                                    text <=> SinglePage.raw-paper-text;
+                                    placeholder: "或直接粘贴试卷文本，再点下方按钮解析";
+                                }
+                                HorizontalLayout {
+                                    height: 32px;
+                                    alignment: start;
+                                    Btn {
+                                        label: SinglePage.busy ? "解析中…" : "AI 解析并回填题目";
+                                        primary: true;
+                                        active: !SinglePage.busy && SinglePage.raw-paper-text != "";
+                                        pressed => { SinglePage.parse-paper(); }
+                                    }
+                                }
+                                Note { text: "解析会消耗 token，只回填试卷里的第一道题；回填后回到手动输入模式，可以继续修改。"; }
+                            }
+                        }
+                    }
+
+                    // ── ② 学生答案
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            Heading { text: "② 学生答案"; }
+                            HorizontalLayout {
+                                height: 62px;
+                                spacing: 14px;
+                                Field { label: "姓名（选填）"; Input { text <=> SinglePage.student-name; placeholder: "张三"; } }
+                                Field { label: "考号（选填）"; Input { text <=> SinglePage.student-exam-no; placeholder: "20260101"; mono: true; } }
+                            }
+                            Note { text: "姓名与考号只保存在本页表单里：不参与打分，也不会写进复核队列或导出的文件。"; }
+                            Field {
+                                label: "答案文本";
+                                height: 120px;
+                                MultiLine {
+                                    text <=> SinglePage.student-answer;
+                                    placeholder: "粘贴或手打学生答案。客观题请只填答案本身，例如 B 或 100 g/mol。";
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 10px;
+                                Btn { label: "添加答案截图"; pressed => { SinglePage.add-shots(); } }
+                                Text {
+                                    text: "截图会随答案一起发给模型，需要能看图的模型";
+                                    color: Theme.faint;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            for shot[i] in SinglePage.shots : HorizontalLayout {
+                                height: 24px;
+                                spacing: 8px;
+                                Pill { text: shot.name; }
+                                Text {
+                                    text: shot.size;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Btn {
+                                    label: "移除";
+                                    height: 22px;
+                                    pressed => { SinglePage.remove-shot(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ───────────────────────── 右列：③ 评分与结果
+                VerticalLayout {
+                    min-width: 396px;
+                    max-width: 396px;
+                    spacing: 14px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            Heading { text: "③ AI 评分"; }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 8px;
+                                alignment: start;
+                                Btn {
+                                    label: SinglePage.busy ? "评分中…" : "AI 评分";
+                                    primary: true;
+                                    active: SinglePage.can-grade;
+                                    pressed => { SinglePage.grade(); }
+                                }
+                                if SinglePage.is-obj : Btn {
+                                    label: "本地比对（0 token）";
+                                    active: !SinglePage.busy;
+                                    pressed => { SinglePage.grade-local(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 8px;
+                                Text {
+                                    text: "多次评分轮数";
+                                    color: Theme.muted;
+                                    font-size: 12.5px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 0;
+                                }
+                                Select {
+                                    width: 64px;
+                                    options: ["2", "3", "4", "5"];
+                                    current <=> SinglePage.runs-idx;
+                                }
+                                Btn {
+                                    label: SinglePage.busy ? "评分中…" : "多次评分";
+                                    active: SinglePage.can-grade;
+                                    pressed => { SinglePage.grade-multi(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Note { text: "多次评分让模型独立打分多轮，再报告各轮是否一致。一致不等于正确：几轮给出同一个错分时，一致性检查发现不了。"; }
+                            if SinglePage.qtype <= 2 && SinglePage.reference-answer == "" : Text {
+                                text: "客观题需要填写标准答案才能本地比对；否则只能用 AI 评分（会消耗 token）。";
+                                color: Theme.warning;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+
+                            // 错误信息
+                            if SinglePage.last-error != "" : Soft {
+                                background: Theme.danger-soft;
+                                border-color: Theme.danger;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: SinglePage.last-error;
+                                        color: Theme.danger;
+                                        font-size: 12.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            // 本地比对结果
+                            if SinglePage.obj-visible : VerticalLayout {
+                                spacing: 8px;
+                                Rectangle { height: 1px; background: Theme.stroke; }
+                                HorizontalLayout {
+                                    height: 40px;
+                                    spacing: 10px;
+                                    Text {
+                                        text: SinglePage.obj-score;
+                                        color: SinglePage.obj-tone == "ok" ? Theme.success : Theme.danger;
+                                        font-size: 26px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 0;
+                                    }
+                                    Text {
+                                        text: "/ " + SinglePage.full-score-text;
+                                        color: Theme.muted;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 0;
+                                    }
+                                    Pill {
+                                        text: SinglePage.obj-verdict;
+                                        fg: SinglePage.tone-fg(SinglePage.obj-tone);
+                                        bg: SinglePage.tone-bg(SinglePage.obj-tone);
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: "本地比对 · 未消耗 token";
+                                    color: Theme.faint;
+                                    font-size: 12px;
+                                }
+                                Text {
+                                    text: SinglePage.obj-reason;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: SinglePage.obj-norm;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // AI 评分结果
+                            if SinglePage.grade-visible : VerticalLayout {
+                                spacing: 8px;
+                                Rectangle { height: 1px; background: Theme.stroke; }
+                                HorizontalLayout {
+                                    height: 40px;
+                                    spacing: 10px;
+                                    Text {
+                                        text: SinglePage.grade-score;
+                                        color: Theme.accent-strong;
+                                        font-size: 26px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 0;
+                                    }
+                                    Text {
+                                        text: "/ " + SinglePage.full-score-text;
+                                        color: Theme.muted;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 0;
+                                    }
+                                    Pill {
+                                        text: SinglePage.grade-review ? "建议人工复核" : "仍需教师确认";
+                                        fg: SinglePage.grade-review ? SinglePage.tone-fg("warn") : SinglePage.tone-fg("");
+                                        bg: SinglePage.grade-review ? SinglePage.tone-bg("warn") : SinglePage.tone-bg("");
+                                    }
+                                    if SinglePage.grade-ungradable : Pill {
+                                        text: "无法评分（不是 0 分）";
+                                        fg: SinglePage.tone-fg("danger");
+                                        bg: SinglePage.tone-bg("danger");
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: SinglePage.grade-meta;
+                                    color: Theme.muted;
+                                    font-size: 12.5px;
+                                    overflow: elide;
+                                }
+                                if SinglePage.grade-paper-state != "" : Text {
+                                    text: "卷面状态：" + SinglePage.grade-paper-state;
+                                    color: Theme.warning;
+                                    font-size: 12.5px;
+                                }
+                                if SinglePage.grade-comment != "" : Text {
+                                    text: "评语：" + SinglePage.grade-comment;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                if SinglePage.hit-points.length > 0 : Text {
+                                    text: "已命中评分点";
+                                    color: Theme.text;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                }
+                                for pt in SinglePage.hit-points : Text {
+                                    text: "✓ " + pt;
+                                    color: Theme.success;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                if SinglePage.missed-points.length > 0 : Text {
+                                    text: "未命中评分点";
+                                    color: Theme.text;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                }
+                                for pt in SinglePage.missed-points : Text {
+                                    text: "× " + pt;
+                                    color: Theme.danger;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                if SinglePage.grade-ensemble != "" : Soft {
+                                    background: SinglePage.ensemble-ok ? Theme.success-soft : Theme.warning-soft;
+                                    border-color: SinglePage.ensemble-ok ? Theme.success : Theme.warning;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        Text {
+                                            text: SinglePage.grade-ensemble;
+                                            color: SinglePage.ensemble-ok ? Theme.success : Theme.warning;
+                                            font-size: 12.5px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                for w in SinglePage.grade-warnings : Text {
+                                    text: "注意：" + w;
+                                    color: Theme.warning;
+                                    font-size: 12.5px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: "AI 评分仅供参考，最终分数以教师确认为准。置信度是模型的自评，阈值未经标定。";
+                                    color: Theme.faint;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // AI 解析 / 优化返回的原文
+                            if SinglePage.raw-visible : VerticalLayout {
+                                spacing: 8px;
+                                Rectangle { height: 1px; background: Theme.stroke; }
+                                Text {
+                                    text: SinglePage.raw-title;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                Soft {
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        Text {
+                                            text: SinglePage.raw-text;
+                                            color: Theme.text;
+                                            font-size: 12px;
+                                            font-family: "Consolas";
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 还没有结果时的提示
+                            if SinglePage.hint != "" : Soft {
+                                height: 120px;
+                                Text {
+                                    x: 24px;
+                                    width: parent.width - 48px;
+                                    text: SinglePage.hint;
+                                    color: Theme.muted;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 8px; }
+        }
+    }
+}

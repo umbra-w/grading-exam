@@ -1,0 +1,868 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Card, Btn, Input, Select, Field, Heading, Note, Caption, Th, Td, Rule } from "../widgets.slint";
+
+// ───────────────────────── 表格行
+// 所有显示用的文本都由 Rust 预先格式化；这里只负责排版。
+// 字段用 kebab-case，Rust 侧（generated::XxxRow）对应 snake_case。
+
+export struct ExamTaskRow {
+    id: string,
+    title: string,
+    subject: string,
+    question-count: string,
+    full-score: string,
+    sheet-count: string,
+    graded-count: string,
+    pending: string,          // 空串 = 没有待评题次
+    updated: string,
+    open: bool,               // 正在编辑的任务
+}
+
+export struct ExamUnitRow {
+    id: string,
+    label: string,
+    kind: string,
+    full-score: string,
+    reference: string,
+    acceptable: string,
+    partial: string,
+    points: string,
+}
+
+export struct ExamSheetRow {
+    name: string,
+    exam-no: string,
+    filled: string,
+    source: string,
+    imported: string,
+    status: string,
+    status-kind: string,      // amber / green / gray
+}
+
+export struct ExamPendingRow {
+    label: string,
+    kind: string,
+    full-score: string,
+    count: string,
+}
+
+export struct ExamRankRow {
+    key: string,
+    rank: string,
+    name: string,
+    exam-no: string,
+    total: string,
+    pending: string,          // 空串 = 没有待评题
+    review: string,
+    status: string,
+    status-kind: string,      // amber / green
+    selected: bool,
+}
+
+export struct ExamDetailRow {
+    question-id: string,
+    label: string,
+    kind: string,
+    full-score: string,
+    score: string,
+    comment: string,
+    pending: bool,
+}
+
+export struct ExamTypeRow {
+    kind: string,
+    count: string,
+    avg-rate: string,
+    review-rate: string,
+}
+
+// 阅卷任务页的状态与回调。Rust 侧通过 ExamPage::get(&window) 读写。
+export global ExamPage {
+    // ── 最近一条操作结果（卡片顶部）
+    in property <string> msg;
+    in property <bool> msg-error: false;
+    // ── 有未保存的修改
+    in property <bool> dirty: false;
+    in property <string> dirty-title;
+
+    // ── 1. 阅卷任务
+    in property <[ExamTaskRow]> exams;
+    // 删除任务 / 删除答卷是两步确认：记下处在「再点一次」状态的任务 id 与答卷下标。
+    in-out property <string> del-arm;
+    in-out property <int> sheet-arm: -1;
+
+    // ── 2. 试卷定义
+    in property <bool> has-open: false;
+    in-out property <string> e-title;
+    in-out property <string> e-subject;
+    in property <string> open-summary;
+    in property <[ExamUnitRow]> questions;
+    in property <int> edit-q: -1;             // 正在编辑的评分单元下标
+    in-out property <string> q-id;
+    in-out property <string> q-label;
+    in-out property <int> q-kind: 3;
+    in-out property <string> q-full;
+    in-out property <string> q-ref;
+    in-out property <string> q-acc;
+    in-out property <string> q-partial;
+    in-out property <string> q-points;
+
+    // ── 3. 一、答卷管理
+    in property <string> sheet-count-text;
+    in-out property <string> csv-text;
+    in-out property <string> new-name;
+    in-out property <string> new-exam-no;
+    in-out property <string> new-answers;
+    in property <[ExamSheetRow]> sheets;
+
+    // ── 4. 二、评分处理
+    in property <string> graded-text;
+    in property <[ExamPendingRow]> pending-rows;
+    in property <string> pending-empty;
+
+    // ── 5. 三、成绩记录
+    in property <string> result-count-text;
+    in property <[ExamRankRow]> ranks;
+    in property <bool> has-detail: false;
+    in property <string> detail-title;
+    in property <string> detail-total;
+    in property <[ExamDetailRow]> details;
+    in property <string> draft-label;
+    in property <string> draft-hint;
+    // 改分草稿：列表项里的输入框不能绑定到 model 字段，所以整张逐题表共用这一个输入框。
+    in-out property <string> score-draft;
+    in property <int> draft-q: -1;            // 草稿正在给哪一道题（明细下标）
+
+    // ── 6. 四、结果查看与导出
+    in property <bool> has-results: false;
+    in property <bool> stat-pending: false;
+    in property <string> pending-text;
+    in property <string> stat-count;
+    in property <string> stat-avg;
+    in property <string> stat-range;
+    in property <string> export-dir-text;
+    in property <[ExamTypeRow]> by-type;
+
+    callback new-exam();
+    callback open-exam(string);
+    callback delete-exam(string);
+    callback save-exam();
+    callback q-add();
+    callback q-edit(int);
+    callback q-save(int);
+    callback q-cancel();
+    callback q-delete(int);
+    callback fill-example();
+    callback import-csv();
+    callback add-sheet();
+    callback delete-sheet(int);
+    callback grade();
+    callback toggle-result(string);
+    callback draft-start(int);
+    callback draft-save(int);
+    callback confirm(int);
+    callback export-file(bool);               // true = Excel，false = Markdown
+    callback pick-export-dir();
+}
+
+// 按语义取色的徽章：amber（待评）/ green（完成）/ blue（进行中）/ gray（未开始）
+component TonePill inherits Rectangle {
+    in property <string> kind;
+    in property <string> text;
+    height: 20px;
+    width: label.preferred-width + 14px;
+    border-radius: 10px;
+    background: root.kind == "amber" ? Theme.warning-soft : root.kind == "green" ? Theme.success-soft : root.kind == "blue" ? Theme.accent-soft : Theme.surface-2;
+    label := Text {
+        text: root.text;
+        color: root.kind == "amber" ? Theme.warning : root.kind == "green" ? Theme.success : root.kind == "blue" ? Theme.accent-strong : Theme.muted;
+        font-size: 11.5px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// 固定宽度的单元格：放徽章、按钮等不应被拉伸的内容，并与表头的同名列对齐。
+component FixedCell inherits HorizontalLayout {
+    in property <length> col-width;
+    width: root.col-width;
+    spacing: 6px;
+    alignment: start;
+    @children
+}
+
+// 多行文本输入（粘贴 CSV、逐题作答）。
+component MultiInput inherits Rectangle {
+    in-out property <string> text;
+    height: 110px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+    background: Theme.surface;
+    clip: true;
+    input := TextInput {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        text <=> root.text;
+        single-line: false;
+        wrap: word-wrap;
+        color: Theme.text;
+        font-family: "Cascadia Mono";
+        font-size: 13px;
+    }
+}
+
+// 带底色的整行提示（操作结果、未保存提醒、导出警告）。
+component Banner inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.muted;
+    in property <color> bg: Theme.surface-2;
+    border-radius: 8px;
+    background: root.bg;
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        padding-right: 14px;
+        Note {
+            text: root.text;
+            color: root.fg;
+        }
+    }
+}
+
+export component ExamView inherits Rectangle {
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        // 窗口比默认窄时内容区不小于 940px，改为横向滚动，避免表格最右一列被裁掉。
+        content-width: max(self.visible-width, 940px);
+        VerticalLayout {
+            padding: 28px;
+            padding-top: 8px;
+            spacing: 16px;
+            alignment: start;
+
+            // ═════════════════════ 1. 阅卷任务
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Heading { text: "阅卷任务"; }
+                    Note { text: "本面板完成一场考试阅卷的完整流程：建档与答卷导入 → 评分处理（客观题本地比对判分，零网络；主观题标记为「待评」）→ 成绩记录（排名、逐题人工给分、改分留痕）→ 结果查看与导出（Excel / Markdown）。任务保存在本机，修改后请点「保存任务」落盘；主观题在本面板由人工给分，不调用 AI。"; }
+
+                    if ExamPage.msg != "" : Banner {
+                        text: ExamPage.msg;
+                        fg: ExamPage.msg-error ? Theme.danger : Theme.success;
+                        bg: ExamPage.msg-error ? Theme.danger-soft : Theme.success-soft;
+                    }
+                    if ExamPage.dirty : Rectangle {
+                        border-radius: 8px;
+                        background: Theme.warning-soft;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Note {
+                                text: "有未保存的修改：「" + ExamPage.dirty-title + "」还没有写入磁盘。切换到其他页面前请点「保存任务」。";
+                                color: Theme.warning;
+                            }
+                            Btn { label: "保存任务"; pressed => { ExamPage.save-exam(); } }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text {
+                            text: "阅卷任务列表";
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Btn { label: "新建自定义任务"; pressed => { ExamPage.new-exam(); } }
+                    }
+                    if ExamPage.exams.length == 0 : Text {
+                        height: 64px;
+                        text: "还没有阅卷任务。点击「新建自定义任务」开始：先定义评分单元（题号 / 题型 / 满分 / 标准答案），再导入学生答卷。";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if ExamPage.exams.length > 0 : VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 26px;
+                            spacing: 8px;
+                            Th { text: "任务 / 试卷"; }
+                            Rectangle { width: 48px; }
+                            Th { text: "学科"; width: 64px; }
+                            Th { text: "评分单元"; width: 64px; }
+                            Th { text: "满分"; width: 52px; }
+                            Th { text: "答卷"; width: 48px; }
+                            Th { text: "已评"; width: 48px; }
+                            Th { text: "待评题次"; width: 72px; }
+                            Th { text: "更新时间"; width: 96px; }
+                            Th { text: "操作"; width: 150px; }
+                        }
+                        Rule {}
+                        for row in ExamPage.exams : VerticalLayout {
+                            spacing: 0px;
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                Td { text: row.title; font-weight: row.open ? 600 : 400; }
+                                FixedCell {
+                                    col-width: 48px;
+                                    if row.open : TonePill { kind: "blue"; text: "当前"; }
+                                }
+                                Td { text: row.subject; width: 64px; }
+                                Td { text: row.question-count; width: 64px; }
+                                Td { text: row.full-score; width: 52px; }
+                                Td { text: row.sheet-count; width: 48px; }
+                                Td { text: row.graded-count; width: 48px; }
+                                FixedCell {
+                                    col-width: 72px;
+                                    if row.pending != "" : TonePill { kind: "amber"; text: row.pending; }
+                                    if row.pending == "" : Caption { text: "—"; }
+                                }
+                                Td { text: row.updated; width: 96px; color: Theme.muted; font-size: 12px; }
+                                FixedCell {
+                                    col-width: 150px;
+                                    if ExamPage.del-arm != row.id : Btn {
+                                        label: row.open ? "已打开" : "打开";
+                                        active: !row.open;
+                                        pressed => { ExamPage.open-exam(row.id); }
+                                    }
+                                    if ExamPage.del-arm != row.id : Btn {
+                                        label: "删除";
+                                        pressed => { ExamPage.del-arm = row.id; }
+                                    }
+                                    if ExamPage.del-arm == row.id : Btn {
+                                        label: "确认删除";
+                                        danger: true;
+                                        pressed => { ExamPage.del-arm = ""; ExamPage.delete-exam(row.id); }
+                                    }
+                                    if ExamPage.del-arm == row.id : Btn {
+                                        label: "取消";
+                                        pressed => { ExamPage.del-arm = ""; }
+                                    }
+                                }
+                            }
+                            Rule {}
+                        }
+                    }
+                    if !ExamPage.has-open : Text {
+                        text: "从上方打开一个阅卷任务，或点击「新建自定义任务」开始。";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ═════════════════════ 2. 试卷定义
+            if ExamPage.has-open : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        Heading { text: "试卷定义"; }
+                        if ExamPage.e-subject != "" : TonePill { kind: "gray"; text: ExamPage.e-subject; }
+                        Caption { text: ExamPage.open-summary; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Btn { label: "保存任务"; primary: ExamPage.dirty; pressed => { ExamPage.save-exam(); } }
+                    }
+                    HorizontalLayout {
+                        height: 58px;
+                        spacing: 18px;
+                        Field { label: "任务名"; Input { text <=> ExamPage.e-title; placeholder: "如 高二生物单元测验"; } }
+                        Field { label: "学科"; Input { text <=> ExamPage.e-subject; placeholder: "如 数学 / 生物学"; } }
+                    }
+                    Note { text: "评分单元 = 实际给分粒度（如 1、13、17-1），id 在卷内唯一；显示题号可留空（默认同 id）；题型为选择 / 判断 / 填空且填了标准答案时本地自动判分（填空支持「;」分隔的等价答案）；主观题由人工给分。修改一个评分单元请点该行的「编辑」。"; }
+
+                    HorizontalLayout {
+                        height: 26px;
+                        spacing: 8px;
+                        Th { text: "id"; width: 70px; }
+                        Th { text: "显示题号"; width: 80px; }
+                        Th { text: "题型"; width: 56px; }
+                        Th { text: "满分"; width: 56px; }
+                        Th { text: "标准答案"; width: 130px; }
+                        Th { text: "等价答案（;）"; width: 130px; }
+                        Th { text: "部分分"; width: 60px; }
+                        Th { text: "评分要点（;）"; }
+                        Th { text: "操作"; width: 118px; }
+                    }
+                    Rule {}
+                    for q[i] in ExamPage.questions : VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 34px;
+                            spacing: 8px;
+                            Td { text: q.id; width: 70px; }
+                            Td { text: q.label; width: 80px; }
+                            Td { text: q.kind; width: 56px; }
+                            Td { text: q.full-score; width: 56px; }
+                            Td { text: q.reference; width: 130px; }
+                            Td { text: q.acceptable; width: 130px; }
+                            Td { text: q.partial; width: 60px; }
+                            Td { text: q.points; }
+                            FixedCell {
+                                col-width: 118px;
+                                Btn { label: "编辑"; pressed => { ExamPage.q-edit(i); } }
+                                Btn { label: "删除"; danger: true; pressed => { ExamPage.q-delete(i); } }
+                            }
+                        }
+                        // 行内编辑区：输入框都绑定到全局草稿，点「保存单元」才写回数据。
+                        if ExamPage.edit-q == i : Rectangle {
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.stroke;
+                            background: Theme.surface-2;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                Text {
+                                    text: "正在编辑评分单元「" + q.id + "」";
+                                    color: Theme.text;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                }
+                                HorizontalLayout {
+                                    height: 58px;
+                                    spacing: 10px;
+                                    Field { label: "id（卷内唯一，如 1、13、17-1）"; Input { text <=> ExamPage.q-id; mono: true; } }
+                                    Field { label: "显示题号（留空则同 id）"; Input { text <=> ExamPage.q-label; } }
+                                    Field { label: "题型"; Select { options: ["选择", "填空", "判断", "简答", "计算", "论述"]; current <=> ExamPage.q-kind; } }
+                                    Field { label: "满分"; Input { text <=> ExamPage.q-full; mono: true; } }
+                                    Field { label: "部分分（仅多选题；留空或 0 表示无）"; Input { text <=> ExamPage.q-partial; mono: true; } }
+                                }
+                                HorizontalLayout {
+                                    height: 58px;
+                                    spacing: 10px;
+                                    Field { label: "标准答案"; horizontal-stretch: 2; Input { text <=> ExamPage.q-ref; } }
+                                    Field { label: "等价答案（分号分隔）"; horizontal-stretch: 2; Input { text <=> ExamPage.q-acc; } }
+                                    Field { label: "评分要点（分号分隔，仅作记录，本页不调用 AI）"; horizontal-stretch: 3; Input { text <=> ExamPage.q-points; } }
+                                }
+                                HorizontalLayout {
+                                    height: 32px;
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Btn { label: "保存单元"; primary: true; pressed => { ExamPage.q-save(i); } }
+                                    Btn { label: "取消"; pressed => { ExamPage.q-cancel(); } }
+                                    Note { text: "客观题（选择 / 判断 / 填空）必须填标准答案才会本地判分；改了标准答案后，需要在「二、评分处理」重新判分。"; }
+                                }
+                            }
+                        }
+                        Rule {}
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn { label: "＋ 添加评分单元"; pressed => { ExamPage.q-add(); } }
+                    }
+                }
+            }
+
+            // ═════════════════════ 3. 一、答卷管理
+            if ExamPage.has-open : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        Heading { text: "一、答卷管理"; }
+                        Caption { text: ExamPage.sheet-count-text; }
+                    }
+                    Field {
+                        label: "粘贴导入答卷（CSV / 制表符表格，首行表头，必须含「姓名」「考号」列）";
+                        MultiInput { text <=> ExamPage.csv-text; }
+                    }
+                    Note { text: "题目列的表头写评分单元 id（如 1、13、17-1），未作答留空即可。同一考号重复导入会被跳过，不会覆盖已有成绩。"; }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn { label: "填入示例表头"; pressed => { ExamPage.fill-example(); } }
+                        Btn {
+                            label: "解析并导入";
+                            primary: true;
+                            active: ExamPage.csv-text != "" && ExamPage.questions.length > 0;
+                            pressed => { ExamPage.import-csv(); }
+                        }
+                    }
+                    Rule {}
+                    HorizontalLayout {
+                        height: 58px;
+                        spacing: 10px;
+                        Field { label: "手工新增答卷 · 姓名"; Input { text <=> ExamPage.new-name; placeholder: "学生姓名"; } }
+                        Field { label: "考号"; Input { text <=> ExamPage.new-exam-no; placeholder: "如 2024001"; } }
+                    }
+                    Field {
+                        label: "逐题作答（可选，每行一条「题号=答案」）";
+                        MultiInput { text <=> ExamPage.new-answers; height: 76px; }
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn {
+                            label: "新增这份答卷";
+                            active: ExamPage.new-name != "" && ExamPage.new-exam-no != "" && ExamPage.questions.length > 0;
+                            pressed => { ExamPage.add-sheet(); }
+                        }
+                    }
+                    if ExamPage.sheets.length == 0 : Text {
+                        text: "还没有答卷。粘贴导入或手工新增一份学生答卷。";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if ExamPage.sheets.length > 0 : VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 26px;
+                            spacing: 8px;
+                            Th { text: "姓名"; width: 110px; }
+                            Th { text: "考号"; width: 110px; }
+                            Th { text: "已填作答"; width: 90px; }
+                            Th { text: "来源"; width: 90px; }
+                            Th { text: "导入时间"; width: 110px; }
+                            Th { text: "评分状态"; width: 96px; }
+                            Th { text: "操作"; width: 130px; }
+                        }
+                        Rule {}
+                        for s[i] in ExamPage.sheets : VerticalLayout {
+                            spacing: 0px;
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                Td { text: s.name; width: 110px; }
+                                Td { text: s.exam-no; width: 110px; }
+                                Td { text: s.filled; width: 90px; }
+                                Td { text: s.source; width: 90px; }
+                                Td { text: s.imported; width: 110px; color: Theme.muted; font-size: 12px; }
+                                FixedCell { col-width: 96px; TonePill { kind: s.status-kind; text: s.status; } }
+                                FixedCell {
+                                    col-width: 130px;
+                                    if ExamPage.sheet-arm != i : Btn {
+                                        label: "删除";
+                                        pressed => { ExamPage.sheet-arm = i; }
+                                    }
+                                    if ExamPage.sheet-arm == i : Btn {
+                                        label: "确认";
+                                        danger: true;
+                                        pressed => { ExamPage.sheet-arm = -1; ExamPage.delete-sheet(i); }
+                                    }
+                                    if ExamPage.sheet-arm == i : Btn {
+                                        label: "取消";
+                                        pressed => { ExamPage.sheet-arm = -1; }
+                                    }
+                                }
+                            }
+                            Rule {}
+                        }
+                    }
+                }
+            }
+
+            // ═════════════════════ 4. 二、评分处理
+            if ExamPage.has-open : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        Heading { text: "二、评分处理"; }
+                        Caption { text: ExamPage.graded-text; }
+                    }
+                    Note { text: "判分规则：单选题按标准答案本地比对；多选题全对得满分、选对但不全得部分分、有错选得 0 分；未作答记 0 分（不算错）；主观题没有 AI 分时记为待评（不是 0 分）。已人工给分 / 确认的题目在重算时保持不变（改分记录不会被覆盖）。"; }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        alignment: start;
+                        Btn {
+                            label: "重新判分（保留人工改分）";
+                            primary: true;
+                            active: ExamPage.sheets.length > 0 && ExamPage.questions.length > 0;
+                            pressed => { ExamPage.grade(); }
+                        }
+                        Note { text: "客观题本地判分，零网络零 token；本页不调用 AI，没有 API Key 也能用。主观题在「三、成绩记录」里由人工给分。"; }
+                    }
+                    Text {
+                        text: "待评题次分布";
+                        color: Theme.text;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                    }
+                    if ExamPage.pending-rows.length == 0 : Text {
+                        text: ExamPage.pending-empty;
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if ExamPage.pending-rows.length > 0 : VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 26px;
+                            spacing: 8px;
+                            Th { text: "题号"; width: 110px; }
+                            Th { text: "题型"; width: 90px; }
+                            Th { text: "满分"; width: 80px; }
+                            Th { text: "待评人数"; }
+                        }
+                        Rule {}
+                        for r in ExamPage.pending-rows : VerticalLayout {
+                            spacing: 0px;
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
+                                Td { text: r.label; width: 110px; }
+                                Td { text: r.kind; width: 90px; }
+                                Td { text: r.full-score; width: 80px; }
+                                Td { text: r.count; }
+                            }
+                            Rule {}
+                        }
+                    }
+                }
+            }
+
+            // ═════════════════════ 5. 三、成绩记录
+            if ExamPage.has-open : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        Heading { text: "三、成绩记录"; }
+                        Caption { text: ExamPage.result-count-text; }
+                    }
+                    if ExamPage.ranks.length == 0 : Text {
+                        text: "还没有成绩。先导入答卷并点「重新判分」。";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if ExamPage.ranks.length > 0 : VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 26px;
+                            spacing: 8px;
+                            Th { text: "名次"; width: 48px; }
+                            Th { text: "姓名"; width: 110px; }
+                            Th { text: "考号"; width: 110px; }
+                            Th { text: "总分"; width: 150px; }
+                            Th { text: "待评"; width: 64px; }
+                            Th { text: "需复核"; width: 64px; }
+                            Th { text: "状态"; width: 80px; }
+                            Th { text: "操作"; }
+                        }
+                        Rule {}
+                        for r in ExamPage.ranks : VerticalLayout {
+                            spacing: 0px;
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                Td { text: r.rank; width: 48px; }
+                                Td { text: r.name; width: 110px; }
+                                Td { text: r.exam-no; width: 110px; }
+                                Td { text: r.total; width: 150px; }
+                                FixedCell {
+                                    col-width: 64px;
+                                    if r.pending != "" : TonePill { kind: "amber"; text: r.pending; }
+                                    if r.pending == "" : Caption { text: "0"; }
+                                }
+                                Td { text: r.review; width: 64px; }
+                                FixedCell { col-width: 80px; TonePill { kind: r.status-kind; text: r.status; } }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Btn {
+                                        label: r.selected ? "正在查看" : "逐题查看 / 给分";
+                                        primary: r.selected;
+                                        pressed => { ExamPage.toggle-result(r.key); }
+                                    }
+                                }
+                            }
+                            // 逐题查看 / 给分：展开在选中的那一行下面。
+                            if r.selected && ExamPage.has-detail : Rectangle {
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.stroke;
+                                background: Theme.surface-2;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        height: 24px;
+                                        spacing: 10px;
+                                        Text {
+                                            text: ExamPage.detail-title;
+                                            color: Theme.text;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        TonePill { kind: "gray"; text: ExamPage.detail-total; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Btn { label: "收起"; pressed => { ExamPage.toggle-result(r.key); } }
+                                    }
+                                    Note { text: "主观题在这里由人工给分，不调用 AI。点某题的「改分」把它的当前分数带到下面的输入框，改好后点该题的「保存改分」；「确认」表示保留当前分数并标记已确认（待评题要先给分）。人工改分会留痕，重新判分不会覆盖。"; }
+                                    HorizontalLayout {
+                                        height: 58px;
+                                        spacing: 12px;
+                                        Field {
+                                            label: ExamPage.draft-label;
+                                            width: 240px;
+                                            Input { text <=> ExamPage.score-draft; mono: true; placeholder: "分数"; }
+                                        }
+                                        Note { text: ExamPage.draft-hint; vertical-alignment: center; }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 0px;
+                                        HorizontalLayout {
+                                            height: 26px;
+                                            spacing: 8px;
+                                            Th { text: "题号"; width: 80px; }
+                                            Th { text: "题型"; width: 56px; }
+                                            Th { text: "满分"; width: 56px; }
+                                            Th { text: "当前分 / 评语"; }
+                                            Th { text: "操作"; width: 214px; }
+                                        }
+                                        Rule {}
+                                        for d[i] in ExamPage.details : VerticalLayout {
+                                            spacing: 0px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                padding-top: 6px;
+                                                padding-bottom: 6px;
+                                                Td { text: d.label; width: 80px; }
+                                                Td { text: d.kind; width: 56px; }
+                                                Td { text: d.full-score; width: 56px; }
+                                                VerticalLayout {
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        height: 20px;
+                                                        spacing: 8px;
+                                                        alignment: start;
+                                                        if d.pending : TonePill { kind: "amber"; text: "待评"; }
+                                                        if !d.pending : Td { text: d.score; }
+                                                        if ExamPage.draft-q == i : TonePill { kind: "blue"; text: d.pending ? "给分中" : "改分中"; }
+                                                    }
+                                                    if d.comment != "" : Note { text: d.comment; font-size: 12px; }
+                                                }
+                                                FixedCell {
+                                                    col-width: 214px;
+                                                    Btn { label: d.pending ? "给分" : "改分"; pressed => { ExamPage.draft-start(i); } }
+                                                    Btn {
+                                                        label: "保存改分";
+                                                        width: 84px;
+                                                        active: ExamPage.draft-q == i;
+                                                        pressed => { ExamPage.draft-save(i); }
+                                                    }
+                                                    Btn {
+                                                        label: "确认";
+                                                        active: !d.pending;
+                                                        pressed => { ExamPage.confirm(i); }
+                                                    }
+                                                }
+                                            }
+                                            Rule {}
+                                        }
+                                    }
+                                }
+                            }
+                            Rule {}
+                        }
+                    }
+                }
+            }
+
+            // ═════════════════════ 6. 四、结果查看与导出
+            if ExamPage.has-open : Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        alignment: start;
+                        Heading { text: "四、结果查看与导出"; }
+                        TonePill {
+                            kind: ExamPage.stat-pending ? "amber" : ExamPage.has-results ? "green" : "gray";
+                            text: ExamPage.pending-text;
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 62px;
+                        spacing: 18px;
+                        Field { label: "参考人数"; Text { text: ExamPage.stat-count; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
+                        Field { label: "平均分（含待评题按 0 分占位，仅供参考）"; Text { text: ExamPage.stat-avg; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
+                        Field { label: "最高分 / 最低分"; Text { text: ExamPage.stat-range; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
+                    }
+                    if ExamPage.stat-pending : Banner {
+                        text: "当前统计含未完成的答卷：待评题在总分里按占位 0 分计。请先在「成绩记录」给待评题打分，再把统计结果作为最终依据。";
+                        fg: Theme.warning;
+                        bg: Theme.warning-soft;
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Btn {
+                            label: "导出 Excel";
+                            primary: true;
+                            active: ExamPage.has-results;
+                            pressed => { ExamPage.export-file(true); }
+                        }
+                        Btn {
+                            label: "导出 Markdown";
+                            active: ExamPage.has-results;
+                            pressed => { ExamPage.export-file(false); }
+                        }
+                        Btn { label: "选择导出目录…"; pressed => { ExamPage.pick-export-dir(); } }
+                    }
+                    Note { text: "导出目录：" + ExamPage.export-dir-text + "（留空时使用数据目录下的 exports，也可以在「设置」页填写）。导出文件按任务名命名（<任务名>-成绩明细.xlsx / <任务名>-阅卷报告.md）；待评题在导出文件中显示为「待评」，不会写成 0 分。"; }
+                    if ExamPage.by-type.length > 0 : VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 26px;
+                            spacing: 8px;
+                            Th { text: "题型"; width: 100px; }
+                            Th { text: "题次数"; width: 100px; }
+                            Th { text: "平均得分率"; width: 120px; }
+                            Th { text: "需复核率"; }
+                        }
+                        Rule {}
+                        for t in ExamPage.by-type : VerticalLayout {
+                            spacing: 0px;
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
+                                Td { text: t.kind; width: 100px; }
+                                Td { text: t.count; width: 100px; }
+                                Td { text: t.avg-rate; width: 120px; }
+                                Td { text: t.review-rate; }
+                            }
+                            Rule {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

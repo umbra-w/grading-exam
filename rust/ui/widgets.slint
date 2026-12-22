@@ -1,0 +1,332 @@
+// 基础组件：按钮、卡片、徽章、输入框、下拉框、勾选框、文字样式。
+// 全部自绘，颜色只取自 Theme，因此不受 Slint 标准控件自带配色的影響。
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export component Heading inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    font-weight: 600;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Caption inherits Text {
+    color: Theme.muted;
+    font-size: 12.5px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Note inherits Text {
+    color: Theme.muted;
+    font-size: 12.5px;
+    wrap: word-wrap;
+}
+
+// ── 自绘输入控件：Slint 标准控件的配色固定为 Windows 蓝，无法覆盖，这里用同一套主题色重画。
+
+export component Input inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> secret: false;
+    in property <bool> mono: false;
+    in-out property <string> text;
+    height: 32px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : hover.has-hover ? Theme.muted : Theme.stroke-strong;
+    background: Theme.surface;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: 13.5px;
+        font-family: root.mono ? "Cascadia Mono" : "Microsoft YaHei UI";
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.secret ? InputType.password : InputType.text;
+    }
+    if root.text == "" && !input.has-focus : Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: 13.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    hover := TouchArea {
+        enabled: false;
+    }
+}
+
+export component Select inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current: 0;
+    callback selected(int);
+    height: 32px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: hit.has-hover ? Theme.muted : Theme.stroke-strong;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.options[Math.clamp(root.current, 0, root.options.length - 1)];
+            color: Theme.text;
+            font-size: 13.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: "⌄";
+            font-family: "Segoe UI Symbol";
+            font-size: 13px;
+            color: Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: root.width;
+        Rectangle {
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            background: Theme.surface;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #33000000;
+            drop-shadow-offset-y: 4px;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+                for opt[i] in root.options : Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: row-hit.has-hover ? Theme.hover : i == root.current ? Theme.accent-soft : transparent;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        text: opt;
+                        color: i == root.current ? Theme.accent-strong : Theme.text;
+                        font-weight: i == root.current ? 600 : 400;
+                        font-size: 13.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    row-hit := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.current = i; root.selected(i); popup.close(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Check inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked: false;
+    height: 24px;
+    HorizontalLayout {
+        spacing: 9px;
+        alignment: start;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : hit.has-hover ? Theme.muted : Theme.stroke-strong;
+            background: root.checked ? Theme.accent : Theme.surface;
+            Text {
+                text: "✓";
+                color: Theme.on-accent;
+                font-size: 12px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                visible: root.checked;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13.5px;
+            vertical-alignment: center;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; }
+    }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.muted;
+    in property <color> bg: Theme.surface-2;
+    height: 20px;
+    width: label.preferred-width + 14px;
+    border-radius: 10px;
+    background: root.bg;
+    label := Text {
+        text: root.text;
+        color: root.fg;
+        font-size: 11.5px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component Card inherits Rectangle {
+    background: Theme.surface;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+}
+
+export component Btn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> active: true;
+    callback pressed();
+    height: 32px;
+    min-width: txt.preferred-width + 28px;
+    horizontal-stretch: 0;
+    border-radius: 8px;
+    background: !root.active ? Theme.surface : root.primary ? (hit.has-hover ? Theme.accent-strong : Theme.accent) : hit.has-hover ? Theme.hover : Theme.surface;
+    border-width: 1px;
+    border-color: root.primary ? Theme.accent : root.danger ? Theme.danger : root.active ? Theme.stroke-strong : Theme.stroke;
+    txt := Text {
+        text: root.label;
+        color: !root.active ? Theme.faint : root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+        // 禁用态整体变淡后对比度不足，这里不再叠加不透明度，只用更浅的字色与边框区分。
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    hit := TouchArea {
+        enabled: root.active;
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+}
+
+// 表单字段：标签在上，控件在下（@children 放控件）。
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12.5px;
+        font-weight: 600;
+    }
+    @children
+}
+
+export component Title inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    font-weight: 600;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Th inherits Text {
+    color: Theme.muted;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Td inherits Text {
+    color: Theme.text;
+    font-size: 13px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// 区块：卡片内的一段内容，上方一条细分隔线。
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.stroke;
+}
+
+// 可折叠的分区：标题行右侧带一个箭头，点标题整行展开或收起。
+// 用于把不常用的选项收起来，让首屏只保留最常用的内容。
+export component Section inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in-out property <bool> open: false;
+    callback toggled(bool);
+    vertical-stretch: open ? 1 : 0;
+    VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+            height: 40px;
+            border-radius: 8px;
+            background: hit.has-hover ? Theme.hover : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 8px;
+                Text {
+                    // 收起时向右、展开时向下
+                    text: root.open ? "⌄" : "›";
+                    font-family: "Segoe UI Symbol";
+                    font-size: 14px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if root.hint != "" && !root.open : Text {
+                    text: root.hint;
+                    color: Theme.faint;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open = !root.open; root.toggled(root.open); }
+            }
+        }
+        // 布局会跳过不可见元素，所以收起时不占高度；@children 不能放在条件元素里，只能用 visible 控制。
+        Rectangle {
+            visible: root.open;
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                padding-bottom: 6px;
+                spacing: 10px;
+                @children
+            }
+        }
+    }
+}
