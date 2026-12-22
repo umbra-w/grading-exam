@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>假阅卷平台 · 阅卷面板（iframe 内层）</title>
+<!--
+  跨域 iframe 场景的内层页面：由 fake-platform-iframe.html 以 <iframe> 嵌入，
+  并且测试用**另一个端口**提供它（127.0.0.1 的端口不同即不同源）。
+  功能与 fake-platform.html 相同（题目图片 → 受控分数框 → 提交 → 状态区 + 操作记录），
+  差别只有两点：
+    1. 没有 header，版面收进 480×400 的 iframe 里；
+    2. 提交时向自己的源 POST /api/submit。外层页面与测试都读不到这个跨源文档的 DOM，
+       所以它是「只靠顶层坐标点击」时唯一的提交证据（由测试一侧的服务器记录）。
+
+  颜色约定（给测试在截图上定位用，不依赖任何 DOM 查询）：
+    分数框边框 #2563eb（蓝）· 提交按钮 #16a34a（绿）· 提交后的状态区左边框 #d97706（琥珀）
+  题目图片里不出现这三种颜色。
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font: 14px/1.4 "Microsoft YaHei", sans-serif; color: #111827; background: #fff; }
+  .question-image { display: block; width: 320px; height: 200px; border: 1px solid #9ca3af; }
+  .score-row { margin-top: 16px; display: flex; align-items: center; gap: 8px; height: 32px; }
+  input[name="score"] { width: 120px; height: 32px; border: 2px solid #2563eb; padding: 0 8px; font-size: 16px; background: #fff; }
+  #submit-btn { height: 32px; padding: 0 16px; margin-left: 8px; border: 0; border-radius: 4px; background: #16a34a; color: #fff; font-size: 14px; cursor: pointer; }
+  #status { margin-top: 16px; width: 320px; height: 40px; border: 1px solid #9ca3af; border-left: 6px solid #9ca3af; padding: 10px 12px; background: #fff; }
+  #status.submitted { border-left-color: #d97706; background: #fffbeb; }
+  #log { margin-top: 8px; width: 320px; font: 12px/1.4 Consolas, monospace; color: #6b7280; white-space: nowrap; overflow: hidden; }
+</style>
+</head>
+<body>
+  <img class="question-image" data-role="question-region" alt="Q12"
+       src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='200'%3E%3Crect width='320' height='200' fill='%23ffffff'/%3E%3Crect width='320' height='36' fill='%23eef2ff'/%3E%3Ctext x='12' y='24' font-size='14' font-family='sans-serif' fill='%23111827'%3EQ12 (8 points)%3C/text%3E%3Cpath d='M60 70 L160 150 L260 70' stroke='%23111827' stroke-width='2' fill='none'/%3E%3Ctext x='120' y='62' font-size='12' font-family='sans-serif' fill='%23111827'%3EA%3C/text%3E%3Crect x='8' y='160' width='304' height='32' fill='%23dbeafe'/%3E%3Ctext x='16' y='180' font-size='12' font-family='sans-serif' fill='%231e3a8a'%3EAnswer area%3C/text%3E%3C/svg%3E">
+  <div class="score-row">
+    <label>得分</label>
+    <input type="text" name="score" data-role="score-input" autocomplete="off">
+    <button id="submit-btn" data-role="submit-button" type="button">提交</button>
+  </div>
+  <div id="status" data-role="status">未提交</div>
+  <div id="log" data-role="log"></div>
+  <input type="hidden" id="state-score" name="stateScore" value="">
+<script>
+(function () {
+  var state = { score: '' };
+  var log = [];
+  var submitCount = 0;
+  var input = document.querySelector('input[name="score"]');
+  var hidden = document.getElementById('state-score');
+  var status = document.getElementById('status');
+  var logBox = document.getElementById('log');
+
+  function renderLog() {
+    logBox.textContent = log.map(function (e) {
+      return e.op + '(' + (e.op === 'fill' ? e.value : e.score) + ')@' + e.t.toFixed(1);
+    }).join(' -> ');
+  }
+
+  input.addEventListener('input', function () {
+    state.score = input.value;
+    hidden.value = state.score;
+    log.push({ op: 'fill', value: state.score, t: performance.now() });
+    renderLog();
+  });
+
+  document.getElementById('submit-btn').addEventListener('click', function () {
+    submitCount += 1;
+    log.push({ op: 'submit', score: state.score, t: performance.now() });
+    status.textContent = state.score === '' ? '已提交：未填分' : '已提交：' + state.score;
+    status.classList.add('submitted');
+    renderLog();
+    fetch('api/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ score: state.score, log: log })
+    });
+  });
+
+  window.__fakePlatform = { state: state, log: log, submitCount: function () { return submitCount; } };
+})();
+</script>
+</body>
+</html>

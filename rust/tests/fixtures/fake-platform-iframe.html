@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>假阅卷平台 · iframe 版</title>
+<!--
+  与 fake-platform.html 同样的阅卷功能，但题目图片、分数框、提交按钮全部放进一个 iframe。
+  iframe 由**另一个端口**提供（127.0.0.1 上端口不同即跨源），页面结构为：
+      本页（外层，只有标题栏 + <iframe>）
+        └─ inner-frame.html（内层，真正的阅卷面板，跨源）
+
+  内层的端口在测试运行时才分配，所以这里不改写文件内容，而是从地址栏的
+  ?framePort=<端口> 读出来再设置 iframe 的 src；iframe 加载完成后置 window.__frameLoaded = true
+  （跨源时外层读不到内层 DOM，只能靠这个标记知道内层已就绪）。
+  iframe 不设边框，内层视口原点就等于 iframe 元素的左上角，换算顶层坐标时不用再加减边框。
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 "Microsoft YaHei", sans-serif; color: #111827; background: #f3f4f6; }
+  header { height: 40px; background: #1f2937; color: #fff; display: flex; align-items: center; padding: 0 16px; }
+  #grade-frame { display: block; width: 480px; height: 400px; border: 0; margin: 16px; background: #fff; }
+</style>
+</head>
+<body>
+<header>假阅卷平台（本地夹具）· 阅卷面板在跨域 iframe 里</header>
+<iframe id="grade-frame" title="阅卷面板"></iframe>
+<script>
+(function () {
+  var port = new URLSearchParams(location.search).get('framePort');
+  var frame = document.getElementById('grade-frame');
+  if (!port) {
+    window.__frameError = '缺少 framePort 参数，iframe 未加载';
+    return;
+  }
+  frame.addEventListener('load', function () { window.__frameLoaded = true; });
+  frame.src = 'http://127.0.0.1:' + port + '/inner-frame.html';
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>假阅卷平台 · 顶层版</title>
+<!--
+  本地「假阅卷平台」，结构参照真实网阅平台：
+    题目图片区域（用一张内联 SVG 的 img 代替学生作答截图）
+    → 分数输入框（受控输入框）
+    → 提交按钮
+    → 状态区（提交后显示「已提交：分数」）+ 操作记录（填分 / 提交的顺序和时间）
+
+  受控输入框：input 事件把值同步到脚本内部的 state（再写进隐藏域 #state-score）。
+  脚本直接改 input.value 不会触发 input 事件，state 与隐藏域都不会变 —— 提交时读的是
+  state，所以「直接改 value」提交出来的是「已提交：未填分」。
+
+  data-role="..." 只给自动化测试当锚点（点击前定位元素用）；拾取器生成选择器时不看它。
+  三个待拾取元素刻意覆盖三种选择器分支：
+    题目图片：无 id，只有稳定 class          → img.question-image
+    分数框  ：无 id，有 name                → input[name="score"]
+    提交按钮：有唯一 id                     → #submit-btn
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 "Microsoft YaHei", sans-serif; color: #111827; background: #f3f4f6; }
+  header { height: 40px; background: #1f2937; color: #fff; display: flex; align-items: center; padding: 0 16px; }
+  main { display: block; margin: 16px; background: #fff; border: 1px solid #d1d5db; padding: 16px; width: 354px; }
+  .question-image { display: block; width: 320px; height: 200px; border: 1px solid #9ca3af; }
+  .score-row { margin-top: 16px; display: flex; align-items: center; gap: 8px; height: 32px; }
+  input[name="score"] { width: 120px; height: 32px; border: 2px solid #2563eb; padding: 0 8px; font-size: 16px; background: #fff; }
+  #submit-btn { height: 32px; padding: 0 16px; margin-left: 8px; border: 0; border-radius: 4px; background: #16a34a; color: #fff; font-size: 14px; cursor: pointer; }
+  #status { margin-top: 16px; width: 320px; height: 40px; border: 1px solid #9ca3af; border-left: 6px solid #9ca3af; padding: 10px 12px; background: #fff; }
+  #status.submitted { border-left-color: #d97706; background: #fffbeb; }
+  #log { margin-top: 8px; width: 320px; font: 12px/1.4 Consolas, monospace; color: #6b7280; white-space: nowrap; overflow: hidden; }
+</style>
+</head>
+<body>
+<header>假阅卷平台（本地夹具）· 顶层版</header>
+<main>
+  <img class="question-image" data-role="question-region" alt="Q12"
+       src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='200'%3E%3Crect width='320' height='200' fill='%23ffffff'/%3E%3Crect width='320' height='36' fill='%23eef2ff'/%3E%3Ctext x='12' y='24' font-size='14' font-family='sans-serif' fill='%23111827'%3EQ12 (8 points)%3C/text%3E%3Cpath d='M60 70 L160 150 L260 70' stroke='%23111827' stroke-width='2' fill='none'/%3E%3Ctext x='120' y='62' font-size='12' font-family='sans-serif' fill='%23111827'%3EA%3C/text%3E%3Crect x='8' y='160' width='304' height='32' fill='%23dbeafe'/%3E%3Ctext x='16' y='180' font-size='12' font-family='sans-serif' fill='%231e3a8a'%3EAnswer area%3C/text%3E%3C/svg%3E">
+  <div class="score-row">
+    <label>得分</label>
+    <input type="text" name="score" data-role="score-input" autocomplete="off">
+    <button id="submit-btn" data-role="submit-button" type="button">提交</button>
+  </div>
+  <div id="status" data-role="status">未提交</div>
+  <div id="log" data-role="log"></div>
+  <!-- 隐藏状态：代表框架内部的表单 state，只有 input 事件才会更新它 -->
+  <input type="hidden" id="state-score" name="stateScore" value="">
+</main>
+<script>
+(function () {
+  var state = { score: '' };
+  var log = [];
+  var submitCount = 0;
+  var input = document.querySelector('input[name="score"]');
+  var hidden = document.getElementById('state-score');
+  var status = document.getElementById('status');
+  var logBox = document.getElementById('log');
+
+  function renderLog() {
+    logBox.textContent = log.map(function (e) {
+      return e.op + '(' + (e.op === 'fill' ? e.value : e.score) + ')@' + e.t.toFixed(1);
+    }).join(' -> ');
+  }
+
+  // 只有真实的输入事件才会走到这里；脚本直接改 input.value 不会触发。
+  input.addEventListener('input', function () {
+    state.score = input.value;
+    hidden.value = state.score;
+    log.push({ op: 'fill', value: state.score, t: performance.now() });
+    renderLog();
+  });
+
+  // 提交读的是 state（不是 input.value）：受控输入框没被真正更新时，这里会暴露出来。
+  document.getElementById('submit-btn').addEventListener('click', function () {
+    submitCount += 1;
+    log.push({ op: 'submit', score: state.score, t: performance.now() });
+    status.textContent = state.score === '' ? '已提交：未填分' : '已提交：' + state.score;
+    status.classList.add('submitted');
+    renderLog();
+    // 模拟真实平台提交时发给服务器的请求：测试从服务器一侧独立核对。
+    fetch('api/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ score: state.score, log: log })
+    });
+  });
+
+  window.__fakePlatform = { state: state, log: log, submitCount: function () { return submitCount; } };
+})();
+</script>
+</body>
+</html>

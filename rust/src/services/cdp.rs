@@ -159,7 +159,12 @@ pub fn launch_browser(
             .map_err(|e| format!("获取当前工作目录失败：{e}"))?
             .join(profile_dir)
     };
-    let args = browser_args(url, &profile_abs, port);
+    let mut args = browser_args(url, &profile_abs, port);
+    // 仅用于自动化测试：设置该环境变量后以无头模式启动，避免弹出窗口。
+    if std::env::var("GRADING_EXAM_BROWSER_HEADLESS").map(|v| v == "1").unwrap_or(false) {
+        args.push(OsString::from("--headless=new"));
+        args.push(OsString::from("--disable-gpu"));
+    }
 
     Command::new(&exe)
         .args(&args)
