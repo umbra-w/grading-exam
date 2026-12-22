@@ -149,17 +149,6 @@ export component AppWin inherits Window {
                         active: root.page == 7;
                         pressed => { root.navigate(7); }
                     }
-                    Rectangle { height: 1px; background: Theme.stroke; }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        height: 26px;
-                        Text {
-                            text: "本地运行 · 数据不出本机";
-                            color: Theme.faint;
-                            font-size: 11.5px;
-                            vertical-alignment: center;
-                        }
-                    }
                 }
             }
         }
