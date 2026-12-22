@@ -1,0 +1,609 @@
+//! 浏览器阅卷的后台工作线程：持有系统 Chrome/Edge 进程与 CDP 客户端，
+//! UI 通过 channel 发命令、收事件。
+//!
+//! 与 Electron 版的差异：阅卷平台页运行在**用户自己的 Chrome/Edge** 里，
+//! 而不是嵌入的 Electron BrowserWindow。好处是登录态、证书、平台兼容性
+//! 与真实浏览器一致；代价是跨域 OOPIF 的元素拾取目前只支持顶层文档
+//! （测试/真机验证前请勿假设它能穿透跨域 iframe —— 界面会如实标注）。
+
+use crate::model::*;
+use crate::services::cdp;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::mpsc;
+use std::time::Duration;
+
+pub enum BrowserCommand {
+    Open { url: String, kernel: BrowserKernel },
+    Close,
+    Navigate(String),
+    StartPick(PickKind),
+    CancelPick,
+    PollPick,
+    /// 坐标模式：给定视口 CSS 像素下的矩形（中心点 + 宽高）作为拾取结果
+    Coordinate { kind: PickKind, x: f64, y: f64, w: f64, h: f64 },
+    Screenshot { clip: Option<(f64, f64, f64, f64)> },
+    /// 截取当前整个视口，并带回视口的 CSS 尺寸，供「在截图上点选坐标」使用
+    ViewportShot,
+    /// 把保存过的拾取配置恢复到浏览器线程（打开页面后自动恢复）
+    SetPicks { picks: std::collections::HashMap<PickKind, PickResult> },
+    Eval { expr: String },
+    FocusSelector(String),
+    InsertText(String),
+    /// 聚焦分数输入框 → Input.insertText → 回读 input.value（一步完成，避免事件串线）
+    FillScore { selector: String, text: String },
+    /// 同 FillScore，但按坐标聚焦：用于拾取结果来自「在截图上点选」、没有选择器的情况
+    FillScoreAt { x: f64, y: f64, text: String },
+    ClickSelector(String),
+    /// 按坐标点击（坐标模式的提交按钮）
+    ClickAt { x: f64, y: f64 },
+    PressKey(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum BrowserEvent {
+    Opened { ok: bool, error: Option<String>, url: String, kernel: BrowserKernel },
+    Closed,
+    State(BrowserStateSnapshot),
+    Pick(PickResult),
+    Navigated { ok: bool, url: String, error: Option<String> },
+    Screenshot { ok: bool, base64: Option<String>, error: Option<String> },
+    ViewportShot { ok: bool, base64: Option<String>, vw: f64, vh: f64, error: Option<String> },
+    Eval { value: Option<Value>, error: Option<String> },
+    Log(String),
+}
+
+pub struct BrowserHandle {
+    cmd_tx: mpsc::Sender<BrowserCommand>,
+    event_rx: mpsc::Receiver<BrowserEvent>,
+    pub alive: bool,
+}
+
+impl BrowserHandle {
+    pub fn new(data_dir: PathBuf) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::channel::<BrowserCommand>();
+        let (event_tx, event_rx) = mpsc::channel::<BrowserEvent>();
+        std::thread::Builder::new()
+            .name("cdp-worker".into())
+            .spawn(move || worker(cmd_rx, event_tx, data_dir))
+            .expect("无法启动浏览器工作线程");
+        Self { cmd_tx, event_rx, alive: true }
+    }
+    pub fn send(&self, cmd: BrowserCommand) {
+        let _ = self.cmd_tx.send(cmd);
+    }
+    pub fn try_recv(&self) -> Option<BrowserEvent> {
+        self.event_rx.try_recv().ok()
+    }
+}
+
+struct Session {
+    child: Child,
+    client: cdp::CdpClient,
+}
+
+fn pick_kind_js(kind: PickKind) -> &'static str {
+    match kind {
+        PickKind::QuestionRegion => "questionRegion",
+        PickKind::ScoreInput => "scoreInput",
+        PickKind::SubmitButton => "submitButton",
+    }
+}
+
+/// 注入到阅卷页的拾取脚本：高亮悬停元素、拦截一次点击、生成选择器并给出
+/// 顶层层级坐标。只装一次（重复调用安全）。Esc 取消当前拾取。
+///
+/// 选择器策略（与 Electron 版 locator 优先级同思路，取可实现子集）：
+/// 唯一 id > name > data-testid > aria-label > 稳定 class > 完整 CSS 路径。
+pub const PICKER_INSTALL_JS: &str = r#"
+(() => {
+  if (window.__gePick && window.__gePick.installed) return true;
+  const st = window.__gePick = { installed: true, active: false, kind: null, result: null };
+  const box = document.createElement('div');
+  box.id = '__ge_pick_box__';
+  box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #2563eb;background:rgba(37,99,235,.12);border-radius:4px;display:none;box-sizing:border-box;';
+  const tagBox = document.createElement('div');
+  tagBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;background:#2563eb;color:#fff;font:12px/1.4 sans-serif;padding:1px 6px;border-radius:3px;display:none;white-space:nowrap;';
+  const attach = () => { try { document.documentElement.appendChild(box); document.documentElement.appendChild(tagBox); } catch (e) {} };
+  if (document.documentElement) attach(); else document.addEventListener('DOMContentLoaded', attach, { once: true });
+  function esc(s) { try { return CSS.escape(s); } catch (e) { return String(s).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); } }
+  function uniq(sel) { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } }
+  function looksDynamic(v) { return !v || /[0-9a-f]{8,}|^[0-9]+$|^:/.test(v); }
+  function stableClasses(el) {
+    return Array.from(el.classList || []).filter(c => c && c.length > 1 && !/^(active|hover|focus|selected|open|show|hidden|ng-|css-|sc-)/.test(c) && !/[0-9a-f]{6,}/.test(c) && !/^[a-z0-9]{7,}$/.test(c));
+  }
+  function buildSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = el.tagName.toLowerCase();
+    if (el.id && !looksDynamic(el.id)) { const s = '#' + esc(el.id); if (uniq(s)) return s; }
+    for (const attr of ['data-testid', 'name', 'aria-label', 'placeholder']) {
+      const v = el.getAttribute && el.getAttribute(attr);
+      if (v && v.length < 60) { const s = tag + '[' + attr + '="' + String(v).replace(/"/g, '\\"') + '"]'; if (uniq(s)) return s; }
+    }
+    const cls = stableClasses(el).slice(0, 2);
+    if (cls.length) { const s = tag + '.' + cls.map(esc).join('.'); if (uniq(s)) return s; }
+    const parts = []; let cur = el; let guard = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement && guard++ < 8) {
+      let part = cur.tagName.toLowerCase();
+      if (cur.id && !looksDynamic(cur.id)) { part = '#' + esc(cur.id); parts.unshift(part); break; }
+      const cs = stableClasses(cur).slice(0, 1);
+      if (cs.length) part += '.' + esc(cs[0]);
+      const parent = cur.parentElement;
+      if (parent) {
+        const sibs = Array.from(parent.children).filter(x => x.tagName === cur.tagName);
+        if (sibs.length > 1) part += ':nth-of-type(' + (sibs.indexOf(cur) + 1) + ')';
+      }
+      parts.unshift(part);
+      if (uniq(parts.join(' > '))) break;
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+  function highlight(el) {
+    if (!el || el === box || el === tagBox) return;
+    const r = el.getBoundingClientRect();
+    box.style.display = 'block'; box.style.left = r.left + 'px'; box.style.top = r.top + 'px';
+    box.style.width = r.width + 'px'; box.style.height = r.height + 'px';
+    tagBox.style.display = 'block'; tagBox.style.left = r.left + 'px';
+    tagBox.style.top = Math.max(0, r.top - 20) + 'px';
+    tagBox.textContent = (el.tagName || '').toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '');
+  }
+  window.addEventListener('mousemove', (e) => { if (!st.active) return; highlight(e.target); }, true);
+  window.addEventListener('keydown', (e) => { if (st.active && e.key === 'Escape') { st.active = false; box.style.display = 'none'; tagBox.style.display = 'none'; st.result = { cancelled: true }; } }, true);
+  window.addEventListener('click', (e) => {
+    if (!st.active) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    const el = e.target; const r = el.getBoundingClientRect();
+    st.active = false; box.style.display = 'none'; tagBox.style.display = 'none';
+    let dpr = window.devicePixelRatio || 1;
+    st.result = {
+      kind: st.kind,
+      topX: r.left + r.width / 2, topY: r.top + r.height / 2,
+      localX: r.left + r.width / 2, localY: r.top + r.height / 2,
+      width: r.width, height: r.height,
+      tag: (el.tagName || '').toLowerCase(),
+      selector: buildSelector(el),
+      inIframe: window !== window.top,
+      dpr: dpr,
+      pageUrl: location.href,
+      pickedAt: Date.now(),
+      framePath: []
+    };
+  }, true);
+  return true;
+})()
+"#;
+
+fn start_pick_js(kind: PickKind) -> String {
+    format!(
+        "(() => {{ const st = window.__gePick; if (!st) return 'NO_PICKER'; st.kind = '{}'; st.result = null; st.active = true; return 'OK'; }})()",
+        pick_kind_js(kind)
+    )
+}
+
+fn cancel_pick_js() -> &'static str {
+    "(() => { const st = window.__gePick; if (!st) return true; st.active = false; st.result = null; const b = document.getElementById('__ge_pick_box__'); if (b) b.style.display = 'none'; return true; })()"
+}
+
+fn poll_pick_js() -> &'static str {
+    "(() => { const st = window.__gePick; if (!st || !st.result) return ''; return JSON.stringify(st.result); })()"
+}
+
+fn clear_pick_js() -> &'static str {
+    "(() => { const st = window.__gePick; if (st) st.result = null; return true; })()"
+}
+
+fn selector_js(selector: &str, action: &str) -> String {
+    let sel = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".into());
+    match action {
+        "focus" => format!("(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.focus(); if (el.select) el.select(); return true; }})()"),
+        "rect" => format!("(() => {{ const el = document.querySelector({sel}); if (!el) return null; const r = el.getBoundingClientRect(); return {{x: r.left + r.width/2, y: r.top + r.height/2, w: r.width, h: r.height}}; }})()"),
+        _ => "null".into(),
+    }
+}
+
+fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, data_dir: PathBuf) {
+    let mut session: Option<Session> = None;
+    let mut snapshot = BrowserStateSnapshot::default();
+    let mut pending_pick: Option<PickKind> = None;
+
+    let emit_state = |tx: &mpsc::Sender<BrowserEvent>, snapshot: &BrowserStateSnapshot| {
+        let _ = tx.send(BrowserEvent::State(snapshot.clone()));
+    };
+
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            BrowserCommand::Open { url, kernel } => {
+                // 先关闭旧会话
+                if let Some(mut s) = session.take() {
+                    let _ = s.client.call("Browser.close", json!({}));
+                    let _ = s.child.kill();
+                    let _ = s.child.wait();
+                }
+                snapshot = BrowserStateSnapshot { kernel, ..Default::default() };
+                pending_pick = None;
+                let exe = match cdp::find_browser(kernel) {
+                    Some(e) => e,
+                    None => {
+                        let _ = tx.send(BrowserEvent::Opened {
+                            ok: false,
+                            error: Some(format!("未找到 {}（请先安装，或确认默认安装路径）", kernel.label())),
+                            url: url.clone(),
+                            kernel,
+                        });
+                        continue;
+                    }
+                };
+                let port = match cdp::free_port() {
+                    Some(p) => p,
+                    None => {
+                        let _ = tx.send(BrowserEvent::Opened { ok: false, error: Some("无法分配调试端口".into()), url: url.clone(), kernel });
+                        continue;
+                    }
+                };
+                let _ = tx.send(BrowserEvent::Log(format!("启动 {}（{}），调试端口 {port}", kernel.label(), exe.display())));
+                let profile = data_dir.join("browser-profile").join(kernel.label().to_lowercase());
+                let _ = std::fs::create_dir_all(&profile);
+                let norm = cdp::normalize_url(&url);
+                let child = match cdp::launch_browser(kernel, &norm, &profile, port) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Opened { ok: false, error: Some(e), url: url.clone(), kernel });
+                        continue;
+                    }
+                };
+                let ws = match cdp::wait_for_page_target(port, Duration::from_secs(20)) {
+                    Ok(ws) => ws,
+                    Err(e) => {
+                        let mut child = child;
+                        let _ = child.kill();
+                        let _ = tx.send(BrowserEvent::Opened { ok: false, error: Some(e), url: url.clone(), kernel });
+                        continue;
+                    }
+                };
+                let mut client = match cdp::CdpClient::connect(&ws) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let mut child = child;
+                        let _ = child.kill();
+                        let _ = tx.send(BrowserEvent::Opened { ok: false, error: Some(e), url: url.clone(), kernel });
+                        continue;
+                    }
+                };
+                let _ = client.call("Page.enable", json!({}));
+                let _ = client.call("Runtime.enable", json!({}));
+                let _ = client.call("Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
+                // 保存 origin → 拾取配置（跨会话复用）。
+                let actual_url = client.page_url().unwrap_or(norm.clone());
+                snapshot.open = true;
+                snapshot.url = actual_url.clone();
+                snapshot.kernel = kernel;
+                snapshot.picks.clear();
+                snapshot.pending_pick = None;
+                session = Some(Session { child, client });
+                emit_state(&tx, &snapshot);
+                let _ = tx.send(BrowserEvent::Opened { ok: true, error: None, url: actual_url, kernel });
+            }
+            BrowserCommand::Close => {
+                if let Some(mut s) = session.take() {
+                    let _ = s.client.call("Browser.close", json!({}));
+                    std::thread::sleep(Duration::from_millis(150));
+                    let _ = s.child.kill();
+                    let _ = s.child.wait();
+                }
+                snapshot.open = false;
+                snapshot.url.clear();
+                snapshot.pending_pick = None;
+                snapshot.fingerprint.clear();
+                pending_pick = None;
+                emit_state(&tx, &snapshot);
+                let _ = tx.send(BrowserEvent::Closed);
+            }
+            BrowserCommand::Navigate(url) => {
+                let norm = cdp::normalize_url(&url);
+                let ok = match session.as_mut() {
+                    Some(s) => match s.client.navigate(&norm) {
+                        Ok(_) => {
+                            snapshot.url = norm.clone();
+                            emit_state(&tx, &snapshot);
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    },
+                    None => Err("浏览器尚未打开".to_string()),
+                };
+                let _ = tx.send(BrowserEvent::Navigated { ok: ok.is_ok(), url: norm, error: ok.err() });
+            }
+            BrowserCommand::StartPick(kind) => {
+                let ok = match session.as_mut() {
+                    Some(s) => {
+                        let _ = s.client.evaluate(PICKER_INSTALL_JS, false);
+                        match s.client.evaluate(&start_pick_js(kind), false) {
+                            Ok(Value::String(v)) if v == "OK" => Ok(()),
+                            Ok(_) => Err("拾取脚本未能注入页面".to_string()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    None => Err("浏览器尚未打开".to_string()),
+                };
+                match ok {
+                    Ok(_) => {
+                        pending_pick = Some(kind);
+                        snapshot.pending_pick = Some(kind);
+                        emit_state(&tx, &snapshot);
+                        let _ = tx.send(BrowserEvent::Log(format!("请到浏览器窗口里点击{}；按 Esc 取消", kind.label())));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Log(format!("开始拾取失败：{e}")));
+                    }
+                }
+            }
+            BrowserCommand::CancelPick => {
+                if let Some(s) = session.as_mut() {
+                    let _ = s.client.evaluate(cancel_pick_js(), false);
+                }
+                pending_pick = None;
+                snapshot.pending_pick = None;
+                emit_state(&tx, &snapshot);
+                let _ = tx.send(BrowserEvent::Log("已取消拾取".into()));
+            }
+            BrowserCommand::PollPick => {
+                let Some(kind) = pending_pick else { continue };
+                let Some(s) = session.as_mut() else { continue };
+                let raw = s.client.evaluate(poll_pick_js(), false);
+                let text = match raw {
+                    Ok(Value::String(v)) if !v.is_empty() => v,
+                    _ => continue,
+                };
+                let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                let _ = s.client.evaluate(clear_pick_js(), false);
+                if v.get("cancelled").and_then(|x| x.as_bool()).unwrap_or(false) {
+                    pending_pick = None;
+                    snapshot.pending_pick = None;
+                    emit_state(&tx, &snapshot);
+                    let _ = tx.send(BrowserEvent::Log("拾取被 Esc 取消".into()));
+                    continue;
+                }
+                let selector = v.get("selector").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let pick = PickResult {
+                    kind,
+                    mode: PickMode::Element,
+                    top_x: v.get("topX").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    top_y: v.get("topY").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    local_x: v.get("localX").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    local_y: v.get("localY").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    frame_path: vec![],
+                    selector: if selector.is_empty() { None } else { Some(selector) },
+                    candidates: None,
+                    width: v.get("width").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    height: v.get("height").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    tag: v.get("tag").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    in_iframe: v.get("inIframe").and_then(|x| x.as_bool()).unwrap_or(false),
+                    picked_at: v.get("pickedAt").and_then(|x| x.as_i64()).unwrap_or_else(now_ms),
+                };
+                pending_pick = None;
+                snapshot.pending_pick = None;
+                snapshot.picks.insert(kind, pick.clone());
+                emit_state(&tx, &snapshot);
+                let _ = tx.send(BrowserEvent::Pick(pick));
+            }
+            BrowserCommand::Coordinate { kind, x, y, w, h } => {
+                let pick = PickResult {
+                    kind,
+                    mode: PickMode::Coordinate,
+                    top_x: x,
+                    top_y: y,
+                    local_x: x,
+                    local_y: y,
+                    width: w.max(0.0),
+                    height: h.max(0.0),
+                    picked_at: now_ms(),
+                    ..Default::default()
+                };
+                snapshot.picks.insert(kind, pick.clone());
+                emit_state(&tx, &snapshot);
+                let _ = tx.send(BrowserEvent::Pick(pick));
+            }
+            BrowserCommand::ViewportShot => {
+                let Some(s) = session.as_mut() else {
+                    let _ = tx.send(BrowserEvent::ViewportShot { ok: false, base64: None, vw: 0.0, vh: 0.0, error: Some("浏览器尚未打开".into()) });
+                    continue;
+                };
+                // 视口尺寸以 CSS 像素计；截图是设备像素，两者之比就是 devicePixelRatio。
+                let metrics = s.client.call("Page.getLayoutMetrics", json!({})).ok();
+                let (vw, vh) = metrics
+                    .as_ref()
+                    .and_then(|m| m.get("cssVisualViewport"))
+                    .and_then(|v| Some((v.get("clientWidth")?.as_f64()?, v.get("clientHeight")?.as_f64()?)))
+                    .unwrap_or((0.0, 0.0));
+                let shot = s.client.call("Page.captureScreenshot", json!({"format": "png"}));
+                match shot {
+                    Ok(v) => {
+                        let b64 = v.get("data").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let ok = !b64.is_empty() && vw > 0.0 && vh > 0.0;
+                        let _ = tx.send(BrowserEvent::ViewportShot { ok, base64: Some(b64), vw, vh, error: if ok { None } else { Some("截取页面失败或视口尺寸无效".into()) } });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::ViewportShot { ok: false, base64: None, vw, vh, error: Some(e) });
+                    }
+                }
+            }
+            BrowserCommand::SetPicks { picks } => {
+                // 只补上当前没有的项，避免覆盖用户本次会话里新拾取的结果。
+                for (kind, pick) in picks {
+                    snapshot.picks.entry(kind).or_insert(pick);
+                }
+                let _ = tx.send(BrowserEvent::State(snapshot.clone()));
+            }
+            BrowserCommand::Screenshot { clip } => {
+                let Some(s) = session.as_mut() else {
+                    let _ = tx.send(BrowserEvent::Screenshot { ok: false, base64: None, error: Some("浏览器尚未打开".into()) });
+                    continue;
+                };
+                let mut params = json!({"format": "png"});
+                if let Some((x, y, w, h)) = clip {
+                    if w > 1.0 && h > 1.0 {
+                        params["clip"] = json!({"x": x, "y": y, "width": w, "height": h, "scale": 1});
+                        params["captureBeyondViewport"] = json!(true);
+                    }
+                }
+                match s.client.call("Page.captureScreenshot", params) {
+                    Ok(v) => {
+                        let b64 = v.get("data").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let _ = tx.send(BrowserEvent::Screenshot { ok: !b64.is_empty(), base64: Some(b64), error: None });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Screenshot { ok: false, base64: None, error: Some(e) });
+                    }
+                }
+            }
+            BrowserCommand::Eval { expr } => {
+                let Some(s) = session.as_mut() else {
+                    let _ = tx.send(BrowserEvent::Eval { value: None, error: Some("浏览器尚未打开".into()) });
+                    continue;
+                };
+                match s.client.evaluate(&expr, true) {
+                    Ok(v) => {
+                        let _ = tx.send(BrowserEvent::Eval { value: Some(v), error: None });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Eval { value: None, error: Some(e) });
+                    }
+                }
+            }
+            BrowserCommand::FocusSelector(sel) => {
+                let res = match session.as_mut() {
+                    Some(s) => s.client.evaluate(&selector_js(&sel, "focus"), false),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                let _ = tx.send(BrowserEvent::Eval { value: res.as_ref().ok().cloned(), error: res.err() });
+            }
+            BrowserCommand::InsertText(text) => {
+                let res = match session.as_mut() {
+                    Some(s) => s.client.insert_text(&text),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                let _ = tx.send(BrowserEvent::Eval { value: None, error: res.err() });
+            }
+            BrowserCommand::FillScore { selector, text } => {
+                let res: Result<Option<String>, String> = (|| {
+                    let s = session.as_mut().ok_or("浏览器尚未打开")?;
+                    let focused = s.client.evaluate(&selector_js(&selector, "focus"), false)?;
+                    if focused != Value::Bool(true) {
+                        return Err("找不到分数输入框，请重新拾取".into());
+                    }
+                    s.client.insert_text(&text)?;
+                    let sel = serde_json::to_string(&selector).unwrap_or_else(|_| "\"\"".into());
+                    let read = s.client.evaluate(
+                        &format!("(() => {{ const el = document.querySelector({sel}); return el ? String(el.value) : null; }})()"),
+                        false,
+                    )?;
+                    Ok(read.as_str().map(|x| x.to_string()))
+                })();
+                match res {
+                    Ok(v) => {
+                        let _ = tx.send(BrowserEvent::Eval { value: v.map(Value::String), error: None });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Eval { value: None, error: Some(e) });
+                    }
+                }
+            }
+            BrowserCommand::ClickSelector(sel) => {
+                let res: Result<(), String> = (|| {
+                    let s = session.as_mut().ok_or("浏览器尚未打开")?;
+                    let rect = s.client.evaluate(&selector_js(&sel, "rect"), false)?;
+                    let (x, y) = match rect {
+                        Value::Null => return Err(format!("找不到元素：{sel}")),
+                        v => (
+                            v.get("x").and_then(|v| v.as_f64()).unwrap_or(-1.0),
+                            v.get("y").and_then(|v| v.as_f64()).unwrap_or(-1.0),
+                        ),
+                    };
+                    if x < 0.0 || y < 0.0 {
+                        return Err("元素不可见（坐标为负）".into());
+                    }
+                    s.client.click(x, y)
+                })();
+                let _ = tx.send(BrowserEvent::Eval { value: None, error: res.err() });
+            }
+            BrowserCommand::ClickAt { x, y } => {
+                let res = match session.as_mut() {
+                    Some(s) => s.client.click(x, y),
+                    None => Err("浏览器尚未打开".to_string()),
+                };
+                let _ = tx.send(BrowserEvent::Eval { value: None, error: res.err() });
+            }
+            BrowserCommand::FillScoreAt { x, y, text } => {
+                let res: Result<Option<String>, String> = (|| {
+                    let s = session.as_mut().ok_or("浏览器尚未打开")?;
+                    s.client.click(x, y)?;
+                    s.client.insert_text(&text)?;
+                    // 回读当前获得焦点的输入框
+                    let read = s.client.evaluate(
+                        "(() => { const el = document.activeElement; return el && 'value' in el ? String(el.value) : null; })()",
+                        false,
+                    )?;
+                    Ok(read.as_str().map(|x| x.to_string()))
+                })();
+                match res {
+                    Ok(v) => {
+                        let _ = tx.send(BrowserEvent::Eval { value: v.map(Value::String), error: None });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Eval { value: None, error: Some(e) });
+                    }
+                }
+            }
+            BrowserCommand::PressKey(key) => {
+                let res = match session.as_mut() {
+                    Some(s) => s.client.press_key(&key),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                let _ = tx.send(BrowserEvent::Eval { value: None, error: res.err() });
+            }
+        }
+        let _ = tx.send(BrowserEvent::State(snapshot.clone()));
+    }
+    if let Some(mut s) = session.take() {
+        let _ = s.client.call("Browser.close", json!({}));
+        let _ = s.child.wait();
+    }
+}
+
+/// URL 归一化为 profile key（origin + pathname，去掉 query/hash）。
+/// 与 Electron 版 `profileKeyForUrl` 的意图一致。
+pub fn pick_profile_key(raw_url: &str) -> String {
+    match url::Url::parse(&cdp::normalize_url(raw_url)) {
+        Ok(u) => {
+            let host = u.host_str().unwrap_or("").to_lowercase();
+            let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+            format!("{}://{}{}{}", u.scheme(), host, port, u.path().trim_end_matches('/'))
+        }
+        Err(_) => raw_url.trim().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_script_contains_global() {
+        assert!(PICKER_INSTALL_JS.contains("window.__gePick"));
+        assert!(PICKER_INSTALL_JS.contains("buildSelector"));
+    }
+
+    #[test]
+    fn selector_js_escapes_quotes() {
+        let js = selector_js("input[name=\"score\"]", "focus");
+        assert!(js.contains("input[name=\\\"score\\\"]"));
+    }
+
+    #[test]
+    fn profile_key_drops_query_and_hash() {
+        assert_eq!(pick_profile_key("https://www.7net.cc/a/b/?x=1#h"), "https://www.7net.cc/a/b");
+        assert_eq!(pick_profile_key("mark.7net.cc"), "https://mark.7net.cc");
+    }
+}
