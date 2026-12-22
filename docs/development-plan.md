@@ -1,0 +1,80 @@
+# Grading_exam 开发计划与进度
+
+> 2026-12-22 · Rust + egui 重构任务。旧 Electron 版（`src/`、`package.json`、`tests/`）保留作行为参照，本轮未改动。
+
+## 本轮任务：Rust + egui/eframe 重构
+
+目标：主界面不依赖 Electron / WebView，用 egui + egui_extras 重写；网阅平台辅助批改改为驱动系统 Chrome/Edge（原生 CDP）；交付可编译、可运行的轻量 Windows 桌面应用。
+
+| 阶段 | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| P0 地基 | crate 骨架、`model.rs`、数据目录决策与 JSON 持久化 | DONE | `services/store.rs` 8 项测试；`cargo build` |
+| P1 纯逻辑 | objective / exam / review / ensemble / math_integrity / paper / paper_entry / analysis / grading_rubric / blank / sheet | DONE | 各模块 `#[cfg(test)]`，共 400+ 项 |
+| P2 服务层 | AI（OpenAI 兼容 + 提示词 + 清洗 + 多轮）、导出 xlsx/md、解析 txt/md/docx/pdf、CDP 客户端与浏览器启动 | DONE（未真机） | AI mock HTTP 71 项、export 28、parse 44、cdp 24 项 |
+| P3 UI 初版 | eframe 壳、主题/字体、侧栏/状态栏/日志抽屉；八个面板 | 被指出不还原（2026-12-22 用户反馈：UI 太丑、不是复刻、图标界面差很多） | — |
+| P3.5 UI 复刻 | 按 `src/renderer/styles.css` 逐令牌重写主题；Segoe UI/雅黑/Segoe UI Symbol+Emoji 字体回退（修复侧栏图标与 emoji 缺字）；侧栏 196px mark/左指示条/未读标签；状态栏、200px 日志抽屉；八面板全部按原版卡片/控件/文案/结构重排；新增 2 项无头 egui 渲染测试 | DONE（编译 + 无头渲染测试 + release 启动；无截图目检） | `cargo test --lib` 630 passed（含 `ui::headless_ui_tests` 空/预置数据 × 八面板）；`cargo build --release` 13.82 MB；release 启动存活 |
+| P4 打包 | 裸 release exe | DONE | 13.67 MB |
+| P5 真机验收 | 真实阅卷平台/CDP、真实 AI Key、真实答题卡、逐面板交互 | TODO | 桌面会话锁屏 + 无平台账号/Key，本轮未做 |
+
+验证命令与输出：
+
+```text
+cd D:\_workspace_\repos\grading-exam\rust
+cargo test --lib   -> 630 passed; 0 failed; 0 ignored
+cargo build --release -> Finished; grading-exam.exe = 13.82 MB
+```
+
+## 2026-12-22 第 24 轮：v0.3.0 发布整理
+
+- 新建 `main-v0.3` 分支作为 Rust 桌面版的主线，旧的 `main` 保留不动。
+- 按模块与功能重新组织提交：核心与 egui 界面、Slint 界面与主题图标、提交流程核对、真实浏览器测试、面向使用者的文档、开发文档。
+- 根目录 `README.md` 与 `RELEASE-NOTES-v0.3.0.md` 面向使用者重写（按 tech-readme-writer 体例，行数、章节、禁词检查通过）；`rust/README.md` 只保留构建与测试。
+- 发布 `v0.3.0`：分支 `main-v0.3`，标签 `v0.3.0`，GitHub Release 附带 Windows 单文件 exe 与 zip。
+- 验证：`cargo test --lib` 668；`--test workflows` 7；`--test cdp_live` 2；`--test browser_e2e` 1；`--test browser_flow` 1；`cargo build --release` 通过（约 25.2 MB）。
+
+## 当前状态（2026-12-22 第 23 轮：五道提交闸门接入）
+
+全部验证通过（2026-12-22 实跑）：
+`cargo test --lib` 668 项；`--test workflows` 7 项；`--test cdp_live` 2 项（真实 Edge）；
+`--test browser_e2e` 1 项（无头 Edge + 假阅卷平台，闸门页面脚本与真实填分/提交）；
+`--test browser_flow` 1 项（无头 Edge + 本地模拟 AI + 真实 `GradingApp`，完整闸门流程到停机与放行）。
+`cargo build --release` 成功（约 25.2 MB）。交接说明见 [`rust/HANDOFF.md`](../rust/HANDOFF.md)。
+
+| 任务 | 状态 | 说明 |
+|---|---|---|
+| 八个面板迁移到 Slint；三种风格 × 深浅；新图标 | DONE | 40 张截图核对外观 |
+| 侧栏改为圆角面板，设置固定左下角；设置页与浏览器页的次要选项收进折叠区 | DONE | 截图核对；其余页面的折叠整理未做 |
+| 拾取配置保存与恢复；在截图上点选坐标（用于跨域 iframe） | DONE | 已接通坐标模式的填分与提交 |
+| 移植坐标逻辑、提交闸门、单份填分重试 | DONE | 有测试，但闸门尚未接入流程 |
+| 把五道提交闸门接入浏览器阅卷的实际流程 | DONE | `ui/panels/browser.rs`：卷面内容指纹上锁与前后复核、`elementFromPoint` 预检、失焦后回读、先写 `submitWal` 落盘再点击、两次采样确认换卷；`UNKNOWN_HALT` 写盘且重启后保持，页面顶部红色警示条可人工放行；`browser_flow` 实测通过 |
+| 操作间隔（节流）真正生效 | DONE | `schedule` / `execute_deferred` 让每一步至少间隔 `throttle_ms`（固定间隔，无随机抖动） |
+| 端到端测试 `tests/browser_e2e.rs` 与完整流程测试 `tests/browser_flow.rs` | DONE | 均在无头 Edge 上实跑通过；`services/cdp.rs::launch_browser` 支持 `GRADING_EXAM_BROWSER_HEADLESS=1` |
+| 移植连续阅卷主状态机 `auto_orchestrator.rs` | TODO | 现为空占位；当前用自建驱动状态机，原版细节未对照补齐 |
+| 页面改版检测（picker、locator、平台预设、页面探测、适配包） | TODO | 现为空占位；不属于已接入的五道闸门 |
+| 补测试：selector 的迷你 DOM 夹具、quality、autoloop | TODO | |
+| 跨域 iframe、试运行 / 稳健 / 手动填分路径的独立浏览器测试 | TODO | 与自动模式共用同一套闸门代码；iframe 夹具已存在 |
+| 在真实阅卷平台上用试运行模式验证 | TODO | 需要用户提供账号 |
+| 移除旧版 egui 界面回退，缩小程序 | TODO | 先把被复用的函数搬出 `src/ui/panels/` |
+
+## 2026-12-22 第四轮：Slint 界面
+
+| 任务 | 状态 | 证据 |
+|---|---|---|
+| 主题系统：三种风格 × 深浅，选择可保存 | DONE | 40 张截图核对外观颜色；`workflows` 设置往返测试 |
+| 新应用图标与八个线性导航图标，嵌入 exe | DONE | `rust/tools/make_icon.py`；`rust/assets/icon.ico` |
+| 八个面板迁移到 Slint | DONE | 各页编译通过、截图边界检查通过；`--egui` 保留为回退 |
+| CDP 真机缺陷修复（读取调试端口超时） | DONE | `cargo test --test cdp_live` 在真实 Edge 上 2 通过 |
+| 全流程集成测试 | DONE | `cargo test --test workflows` 7 通过 |
+| 界面交互的自动化点击验证（对话框、拖拽框选、确认弹层） | TODO | 目前只有静态截图与个别页面的模拟点击 |
+| 移除 egui 回退界面、缩小 exe | TODO | 需先搬出被复用的面板函数 |
+
+## 未决项（不得宣称 DONE 的部分）
+
+- 浏览器阅卷的真实平台回归，以及原版五道提交安全闸门、跨域 iframe 拾取、平台适配包与改版检测（本轮明确降级，UI 已标注）。
+- 答题卡 PDF 渲染、红笔批注图片导出、题区移动/缩放与模板持久化、小键盘给分。
+- 阅卷任务的主观题批量 AI 评分入口与自动保存。
+- 真实数据标定：AI 评分准确率、批量图片识别准确率、OMR 在真实扫描件上的阈值。
+- 打包（图标嵌入、版本信息、签名、安装器）、UI 自动化测试、clippy 清理。
+- UI 复刻仍缺：像素级截图回归（需可用的桌面会话与视觉对比）；悬浮条模式；原版课件级控件细节（egui 自绘无法逐像素一致）。
+
+详细对照、已知差异与后续优先级见 `rust/MIGRATION.md` 与 `rust/README.md`。

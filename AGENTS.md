@@ -5,6 +5,8 @@
 > [PLAN.md](PLAN.md)（v2.0 执行计划）· [CONTRACT.md](CONTRACT.md)（契约冻结）·
 > [STATUS.md](STATUS.md)（当前进度）· [BLOCKERS.md](BLOCKERS.md)（阻塞与裁定）
 
+> **Rust 重构版（2026-12-22 起）**：位于 `rust/`（`cargo test` / `cargo run`），用 eframe/egui + egui_extras 替代 Electron/React，浏览器阅卷改为系统 Chrome/Edge + 原生 CDP。见 `rust/README.md`、`rust/MIGRATION.md`、`docs/development-plan.md`。**本文件的 §2–§9 描述的是保留用于对照的 Electron 版**（`src/`、`package.json`、`tests/`）；只改 `rust/` 时不必跑 pnpm 检查，但也不要据此认为 Rust 版已通过真机验收。
+
 ---
 
 ## 1. 这个项目是什么
