@@ -28,7 +28,7 @@ import {
   buildVisionAnswersPrompt,
   promptStamp,
 } from '../src/main/ai/prompts';
-import { buildRequestBody, extractContent, normalizeAnswer, compareObjective } from '../src/main/ai/compat';
+import { buildRequestBody, extractContent, normalizeAnswer, compareObjective, modelSupportsVision } from '../src/main/ai/compat';
 
 const CFG: AIConfig = {
   provider: 'deepseek',
@@ -85,6 +85,11 @@ describe('callAI —— 所有失败都编码进返回值，不抛异常', () =>
     expect(r.ok).toBe(false);
     expect(r.diag.errorCode).toBe('NO_API_KEY');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('DeepSeek 视觉白名单：deepseek-flash 放行，deepseek-chat 仍拦截', () => {
+    expect(modelSupportsVision('deepseek-flash')).toBe(true);
+    expect(modelSupportsVision('deepseek-chat')).toBe(false);
   });
 
   it('含图 + 非视觉模型 → 请求前拦截（VISION_UNSUPPORTED）', async () => {

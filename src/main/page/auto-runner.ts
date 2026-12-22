@@ -1,3 +1,4 @@
+import { nativeImage } from 'electron';
 import type { AIConfig, AutoGradeConfig, GradeResult, ImagePart, PickResult } from '../../shared/types';
 import { gradeQuestion } from '../ai/client';
 import { addUsage, loadSettings } from '../store';
@@ -58,11 +59,33 @@ export interface AutoRunnerHooks {
   finished: (outcome: { kind: string; handled: number; submitted: number; error?: string }) => void;
 }
 
-/** 分数输入框的回读表达式：兼容 input/textarea 与 contenteditable */
-const READ_VALUE_JS = `(() => {
-  const el = document.activeElement;
-  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return el.value;
+/** 按拾取到的 CSS 选择器回读输入框（不要求聚焦）；选择器为空或不是合法 CSS 时回退到焦点元素 */
+const READ_PICKED_VALUE_JS = (selector: string | null): string => `(() => {
+  const sel = ${JSON.stringify(selector ?? '')};
+  try {
+    if (sel) {
+      const el = document.querySelector(sel);
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return el.value;
+    }
+  } catch {}
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return a.value;
   return null;
+})()`;
+
+/**
+ * 读卷子身份元数据（JSON 字符串）：
+ *  - qid：`.id-container` 里的「试题ID: 6290」——每份答题卡唯一，最可靠
+ *  - progress：`.progress .count` 的「8/410」——备用序号
+ *  - score：拾取到的分数输入框当前值
+ * 不能只用 URL + 分数：七日网络这类 SPA 翻卷时 URL 不变、分数框都是空，
+ * 曾导致每份卷子指纹相同、提交 1 份后其余全被判「刚提交过」而跳过。
+ */
+const READ_PAPER_META_JS = (selector: string): string => `(() => {
+  const txt = (s) => { const el = document.querySelector(s); return el ? (el.textContent || '').trim() : ''; };
+  let score = '';
+  try { const el = document.querySelector(${JSON.stringify(selector)}); if (el && typeof el.value === 'string') score = el.value; } catch {}
+  return JSON.stringify({ qid: txt('.id-container'), progress: txt('.progress .count'), score });
 })()`;
 
 export class AutoRunner {
@@ -244,7 +267,9 @@ export class AutoRunner {
     const frameId = await this.frameIdFor(pick);
     if (!frameId) return null;
     try {
-      const raw = await session.evaluateInFrame(frameId, READ_VALUE_JS);
+      // evaluateInFrame 返回 CDP RemoteObject（{ type, value }），不是裸值
+      const ro = (await session.evaluateInFrame(frameId, READ_PICKED_VALUE_JS(pick.selector))) as { value?: unknown } | null;
+      const raw = ro && typeof ro === 'object' && 'value' in ro ? ro.value : ro;
       return raw === null || raw === undefined ? null : String(raw);
     } catch {
       return null;
@@ -257,7 +282,8 @@ export class AutoRunner {
     if (!session) return '';
     try {
       const tree = await session.getFrameTree();
-      const raw = await session.evaluateInFrame(tree.frame.id, 'location.href');
+      const ro = (await session.evaluateInFrame(tree.frame.id, 'location.href')) as { value?: unknown } | null;
+      const raw = ro && typeof ro === 'object' && 'value' in ro ? ro.value : ro;
       return raw === null || raw === undefined ? '' : String(raw);
     } catch {
       return '';
@@ -308,13 +334,29 @@ export class AutoRunner {
    * 叠进平台的账里（那种事故事后极难发现与撤回）。
    */
   private async collectPaper(): Promise<AutoStepResult> {
+    const session = this.browser.session();
     const pick = this.browser.picks().scoreInput;
     const url = await this.topUrl();
-    const val = pick ? await this.readInputValue(pick) : null;
-    const score = val === null ? '?' : val.trim();
-    // 去掉 fragment：平台常拿它做锚点跳转，同一份卷子会出现不同 URL
+    let meta: { qid?: string; progress?: string; score?: string } = {};
+    const sel = pick?.selector ?? '#inputScoreRef_21';
+    if (session) {
+      try {
+        const tree = await session.getFrameTree();
+        const ro = (await session.evaluateInFrame(tree.frame.id, READ_PAPER_META_JS(sel))) as { value?: unknown } | null;
+        const raw = ro && typeof ro === 'object' && 'value' in ro ? ro.value : ro;
+        if (typeof raw === 'string') meta = JSON.parse(raw) as typeof meta;
+      } catch {
+        // 读不到元数据时退回分数框值（保持旧行为）
+      }
+    }
+    if (meta.score === undefined && pick) {
+      const val = await this.readInputValue(pick);
+      meta.score = val === null ? '?' : val.trim();
+    }
     const cleanUrl = url.split('#')[0] ?? url;
-    const paperId = `${cleanUrl}|score=${score}`;
+    const qid = (meta.qid ?? '').replace(/^试题\s*ID\s*[:：]?\s*/i, '').trim();
+    const fallback = (meta.progress ?? '').trim() || `score=${(meta.score ?? '').trim()}`;
+    const paperId = `${cleanUrl}|${qid || fallback}`;
     this.hooks.log('info', `识别当前卷子：${paperId}`);
     return { kind: 'collectPaper', paperId };
   }
@@ -384,7 +426,17 @@ export class AutoRunner {
   private async grade(base64: string): Promise<AutoStepResult> {
     const cfg = this.state.cfg;
     const aiCfg = this.aiCfg ?? loadSettings().ai;
-    const images: ImagePart[] = [{ data: base64, mime: 'image/png' }];
+    /*
+     * 截图 PNG 约 270KB，经 Tailscale 中转上传太慢（实测大图单次判分要数分钟）。
+     * 送模型前用 Electron 自带编码转成 JPEG（必要时缩到 960 宽），体积可降到
+     * 1/4 以下，手写答案清晰度不受影响。任一步失败都回退原 PNG，不丢图。
+     */
+    const images: ImagePart[] = [shrinkImageForApi(base64)];
+    if (images[0].mime === 'image/jpeg') {
+      const from = Math.floor((base64.length * 3) / 4);
+      const to = Math.floor((images[0].data.length * 3) / 4);
+      this.hooks.log('info', `截图压缩送模型：${(from / 1024).toFixed(0)}KB PNG → ${(to / 1024).toFixed(0)}KB JPEG`);
+    }
 
     /*
      * ★ 质量闸门：图看不清就**根本不调用 API**。
@@ -518,7 +570,9 @@ export class AutoRunner {
           await session.clickAtTop(action.x, action.y);
           break;
         case 'selectAll':
-          await session.pressKey('a');
+          // 必须带 Ctrl/Cmd 修饰键（cdp.selectAllAndClear 已处理平台差异）：
+          // 裸 pressKey('a') 只是把字母 a 敲进分数框，旧值与新值会拼成 "5a"。
+          await session.selectAllAndClear();
           break;
         case 'insert':
           await session.insertText(action.text);
@@ -571,6 +625,28 @@ export class AutoRunner {
       return { kind: 'submit', ok: false, error: (err as Error)?.message ?? String(err) };
     }
   }
+}
+
+/**
+ * 把题目截图转成更小的 JPEG 再送视觉模型；任何失败都原样回退 PNG。
+ * 纯性能优化，不改变质量闸门对截图本身的判断。
+ */
+function shrinkImageForApi(pngBase64: string): ImagePart {
+  try {
+    const raw = Buffer.from(pngBase64, 'base64');
+    const img = nativeImage.createFromBuffer(raw);
+    if (!img.isEmpty()) {
+      const { width } = img.getSize();
+      const fitted = width > 960 ? img.resize({ width: 960, quality: 'good' }) : img;
+      const jpeg = fitted.toJPEG(78);
+      if (jpeg.length > 0 && jpeg.length < raw.length) {
+        return { data: jpeg.toString('base64'), mime: 'image/jpeg' };
+      }
+    }
+  } catch {
+    // 回退原图
+  }
+  return { data: pngBase64, mime: 'image/png' };
 }
 
 /** 供日志使用的错误分类便捷入口（薄绑定里也统一走 classifError，避免自造文本） */

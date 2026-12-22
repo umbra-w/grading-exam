@@ -260,7 +260,7 @@ pnpm dev              # 开发模式
 pnpm build            # typecheck + 三端构建
 pnpm dist             # 打包便携版 + 免安装 zip
 
-pnpm test             # 1177 项单测 / 54 套件
+pnpm test             # 1223 项单测 / 55 套件
 pnpm typecheck        # 双 project 类型检查
 pnpm ipc:check        # IPC 契约对账（命令+事件+实际发送）
 pnpm check:doc-counts # 文档里的测试计数是否与真实一致

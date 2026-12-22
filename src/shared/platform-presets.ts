@@ -97,8 +97,8 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
   {
     id: 'qitian',
     name: '七天网络',
-    domainMatches: ['7tin.cn', 'qitian.com', 'mark.7tin.cn'],
-    defaultUrl: 'https://mark.7tin.cn',
+    domainMatches: ['7net.cc', '7tin.cn', 'qitian.com', 'mark.7tin.cn'],
+    defaultUrl: 'https://www.7net.cc/build/aggregate/index/index.html',
     selectors: {
       questionArea: [
         '#imgPaper',
@@ -123,7 +123,7 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
       ],
     },
     defaultThrottleMs: 1800,
-    notes: '七天网络评卷系统：DOM 输入框相对规范，支持回读校验与键盘回车流。',
+    notes: '七天网络（www.7net.cc / yj5.7net.cc）：新版答题卡画在 Canvas 上，题目区域需用坐标模式截取；分数框与提交按钮仍可用元素拾取。',
   },
   {
     id: 'generic',

@@ -32,6 +32,7 @@ data/derived/
 # 界面预览生成物 (截图与 DOM dump 为临时产物)
 preview/shot-*.png
 preview/dom-*.html
+preview/dist/
 
 # Python 缓存 (AGENTS 防侧漏规范)
 __pycache__/

@@ -178,7 +178,7 @@ src/
 
 `geometry.ts` / `picker.ts` / `locator.ts` / `ensemble.ts` / `review.ts` /
 `autoloop.ts` / `auto-orchestrator.ts` / `quality.ts` / `shared/objective.ts` /
-`shared/blank-paper.ts` / `io/paper.ts` / `io/export.ts` /
+`shared/blank-paper.ts` / `shared/exam.ts` / `io/paper.ts` / `io/export.ts` /
 `renderer/paper-entry.ts` / `renderer/answer-import.ts` / `renderer/gray-stats.ts` /
 `renderer/grade-pipeline.ts` / `renderer/analysis.ts` 是**纯函数**，因此能被 vitest 直接覆盖。
 `cdp.ts` / `browser.ts` / `auto-runner.ts` 是薄绑定，无法本地验证。
@@ -207,7 +207,7 @@ src/
 
 | 想验证什么 | 可行手段 |
 |---|---|
-| 纯逻辑正确性 | vitest（已覆盖 1177 项） |
+| 纯逻辑正确性 | vitest（已覆盖 1223 项） |
 | 界面布局与配色 | `pnpm ui:verify`（Edge 无头渲染，见 §5.1） |
 | 窗口/CDP/拾取行为 | **必须上真机**，本地做不到，不要假装能验 |
 
@@ -506,7 +506,7 @@ pnpm test           # 同上
 ### 8.2 测试先行（针对纯逻辑）
 
 纯逻辑模块**先写测试再写实现**。理由同 §4.4：这是唯一能在本机验证的手段。
-已覆盖 1177 项（54 套件）：`review` 72 / `geometry` 70 / `ai` 67 / `picker` 54 /
+已覆盖 1223 项（55 套件）：`review` 72 / `geometry` 70 / `ai` 67 / `picker` 54 / `exam` 45 /
 `ensemble` 51 / `locator` 45 / `objective` 39 / `paper` 39 / `answer-import` 39 /
 `autoloop` 37 /
 `selector` 35 / `auto-orchestrator` 34 / `parse` 34 / `paper-entry` 33 /

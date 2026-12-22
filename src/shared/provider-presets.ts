@@ -26,10 +26,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
+    defaultModel: 'deepseek-flash',
     disableThinking: true, // ★ 必须关：reasoning_content 也计入 max_tokens，思考把额度吃光后正文为空
-    vision: false,
-    sampleModels: ['deepseek-chat', 'deepseek-flash', 'deepseek-v4'],
+    vision: true, // deepseek-flash（V4.1 Flash）原生多模态；deepseek-chat 为纯文本
+    sampleModels: ['deepseek-flash', 'deepseek-v4', 'deepseek-chat'],
   },
   {
     id: 'qwen',

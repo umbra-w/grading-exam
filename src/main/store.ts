@@ -4,7 +4,14 @@
  */
 import Store from 'electron-store';
 import path from 'node:path';
-import type { AIConfig, AppSettings, GradingMode } from '../shared/types';
+import type {
+  AIConfig,
+  AppSettings,
+  ExamArchive,
+  ExamSummary,
+  GradingMode,
+} from '../shared/types';
+import { toExamSummary, validateArchive } from '../shared/exam';
 import { DEFAULT_MAX_TOKENS, PROVIDER_PRESETS } from './ai/compat';
 import { resolveStoreDirFromEnv } from './store-path';
 
@@ -32,6 +39,14 @@ export interface PersistedSchema {
   /** 待人工复核的评分结果。形状见 `ai/review.ts` 的 ReviewItem */
   reviewQueue: unknown[];
   usageTotals: { prompt: number; completion: number; total: number; costCNY: number };
+  /**
+   * 阅卷任务（考试档案）。key 为 `archive.exam.id`。
+   *
+   * 与 reviewQueue 同理存 `unknown`：`store.ts` 不反向依赖业务逻辑，
+   * 形状校验交给纯模块 `shared/exam.ts`（validateArchive），
+   * 读入口丢弃损坏条目、写入口拒绝非法档案。
+   */
+  exams: Record<string, unknown>;
 }
 
 const deepseek = PROVIDER_PRESETS.find((p) => p.id === 'deepseek')!;
@@ -80,6 +95,7 @@ function getStore(): Store<PersistedSchema> {
         freezeManifest: {},
         reviewQueue: [],
         usageTotals: { prompt: 0, completion: 0, total: 0, costCNY: 0 },
+        exams: {},
       },
     });
   }
@@ -89,8 +105,14 @@ function getStore(): Store<PersistedSchema> {
 /** 读取设置并与默认值合并，保证新版本新增字段不会读到 undefined */
 export function loadSettings(): AppSettings {
   const raw = getStore().get('settings');
+  const ai: AIConfig = { ...DEFAULT_AI_CONFIG, ...(raw?.ai ?? {}) };
+  // 旧版本默认 deepseek-chat（纯文本，且官方已列入停用计划）；
+  // DeepSeek 现在看图要用 deepseek-flash，读到旧值时自动迁移，避免用户填了 Key 仍被 VISION_UNSUPPORTED 拦住。
+  if (ai.provider === 'deepseek' && (ai.model === 'deepseek-chat' || ai.model === 'deepseek-reasoner')) {
+    ai.model = deepseek.defaultModel;
+  }
   return {
-    ai: { ...DEFAULT_AI_CONFIG, ...(raw?.ai ?? {}) },
+    ai,
     general: { ...DEFAULT_SETTINGS.general, ...(raw?.general ?? {}) },
     autoDefaults: { ...DEFAULT_SETTINGS.autoDefaults, ...(raw?.autoDefaults ?? {}) },
   };
@@ -163,6 +185,82 @@ export function setReviewQueue(items: readonly unknown[]): void {
   // 免得读的时候到处判类型（且判漏一处就是静默错误）
   const clean = items.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x));
   getStore().set('reviewQueue', clean);
+}
+
+/* ------------------------------------------------------- 阅卷任务（考试档案） */
+
+function readExamMap(): Record<string, unknown> {
+  const all = getStore().get('exams');
+  return all && typeof all === 'object' && !Array.isArray(all)
+    ? (all as Record<string, unknown>)
+    : {};
+}
+
+/** 读取侧的最小形状检查。损坏的旧档案跳过而不是让整个列表崩掉 */
+function isArchiveLike(v: unknown): v is ExamArchive {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const a = v as Partial<ExamArchive>;
+  return (
+    a.version === 1 &&
+    !!a.exam &&
+    typeof a.exam === 'object' &&
+    typeof a.exam.id === 'string' &&
+    Array.isArray(a.exam.questions) &&
+    Array.isArray(a.sheets) &&
+    Array.isArray(a.results)
+  );
+}
+
+/** 列出全部阅卷任务摘要（按更新时间倒序） */
+export function listExams(): ExamSummary[] {
+  const map = readExamMap();
+  const out: ExamSummary[] = [];
+  for (const raw of Object.values(map)) {
+    if (!isArchiveLike(raw)) continue;
+    try {
+      out.push(toExamSummary(raw));
+    } catch {
+      // 单条摘要失败不影响其余任务
+    }
+  }
+  return out.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** 读取一份完整档案；不存在或损坏返回 null（不抛异常） */
+export function getExam(id: string): ExamArchive | null {
+  if (!id) return null;
+  const raw = readExamMap()[id];
+  return isArchiveLike(raw) ? (raw as ExamArchive) : null;
+}
+
+/**
+ * 保存一份档案。先跑纯逻辑校验（`validateArchive`），有错误就拒绝落盘，
+ * 避免"存进去时是坏的、读出来才发现"——那时用户已经录了几十个学生。
+ */
+export function saveExam(archive: ExamArchive): { ok: boolean; error?: string } {
+  const errors = validateArchive(archive);
+  if (errors.length > 0) {
+    return { ok: false, error: `档案校验未通过：${errors.slice(0, 3).join('；')}` };
+  }
+  const id = archive.exam.id;
+  const next: ExamArchive = {
+    ...archive,
+    updatedAt: Number.isFinite(archive.updatedAt) ? archive.updatedAt : Date.now(),
+  };
+  const map = { ...readExamMap(), [id]: next };
+  getStore().set('exams', map);
+  return { ok: true };
+}
+
+/** 删除一份档案；不存在时如实报错（不假装删成功） */
+export function deleteExam(id: string): { ok: boolean; error?: string } {
+  if (!id) return { ok: false, error: '缺少任务 id' };
+  const map = readExamMap();
+  if (!(id in map)) return { ok: false, error: `找不到阅卷任务：${id}` };
+  const next = { ...map };
+  delete next[id];
+  getStore().set('exams', next);
+  return { ok: true };
 }
 
 export function getStorePath(): string {

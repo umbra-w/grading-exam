@@ -14,6 +14,8 @@ import type {
   AppSettings,
   AutoGradeConfig,
   BrowserKernel,
+  ExamArchive,
+  ExamSummary,
   GradeResult,
   ImagePart,
   LogEntry,
@@ -35,6 +37,10 @@ import {
   resetUsage,
   saveSettings,
   setReviewQueue,
+  listExams,
+  getExam,
+  saveExam,
+  deleteExam,
 } from './store';
 import { describeStoreLocation, resolveStoreDirFromEnv } from './store-path';
 import {
@@ -517,6 +523,30 @@ function registerIpc(): void {
     },
   );
 
+  /* --------------------------------------------------- 阅卷任务（考试档案） */
+  /*
+   * 档案的评分/改分/排名口径全部在纯模块 `shared/exam.ts` 里，
+   * 主进程只负责持久化与校验兜底。保存失败必须返回原因（不静默丢弃），
+   * 否则老师以为已保存、关窗后整场录入消失。
+   */
+  ipcMain.handle('exam:list', (): ExamSummary[] => listExams());
+  ipcMain.handle('exam:get', (_e, id: string): ExamArchive | null => getExam(id));
+  ipcMain.handle('exam:save', (_e, archive: ExamArchive) => {
+    const r = saveExam(archive);
+    if (r.ok) {
+      pushLog('ok', `已保存阅卷任务：${archive?.exam?.title ?? archive?.exam?.id ?? ''}`);
+    } else {
+      pushLog('warn', `保存阅卷任务失败：${r.error ?? '未知原因'}`);
+    }
+    return r;
+  });
+  ipcMain.handle('exam:delete', (_e, id: string) => {
+    const r = deleteExam(id);
+    if (r.ok) pushLog('info', `已删除阅卷任务：${id}`);
+    else pushLog('warn', `删除阅卷任务失败：${r.error ?? '未知原因'}`);
+    return r;
+  });
+
   /* --------------------------------------------------------- 复核队列 */
 
   ipcMain.handle('review:queue', () => {
@@ -700,7 +730,7 @@ function registerAutoHandlers(): void {
 
     pushLog(
       'info',
-      `连续阅卷启动：${cfg.mode === 'top' ? '无人值守（自动填分+自动提交）' : cfg.mode === 'steady' ? '稳健（逐份确认，不自动提交）' : '仅评分（不填分）'}模式。`,
+      `连续阅卷启动：${cfg.mode === 'top' ? '无人值守（自动填分+自动提交）' : cfg.mode === 'steady' ? '稳健（逐份确认，不自动提交）' : cfg.mode === 'trial' ? '试运行（改 1 份，填分后等确认，不自动提交）' : '仅评分（不填分）'}模式。`,
     );
     // 刻意不 await：一轮可能跑几十分钟，阻塞 IPC 会让整个界面卡死
     void runner.run();

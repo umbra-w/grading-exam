@@ -182,13 +182,24 @@ export class PlatformBrowser {
        *      不再指望页面侧自己算出路径（它做不到）
        */
       win.webContents.on('ipc-message', (event, channel, ...args) => {
-        // 用 `event.frameId`（Electron 文档保证它等于发送方的 webFrame.routingId）。
-        // 不用 senderFrame.frameId —— WebFrameMain 上**没有**这个字段
-        // （它只有 frameToken，是另一种编号，不能拿来查 frameTree）。
-        this.handleViewerMessage(channel, args, event.frameId);
+        // `IpcMainEvent.senderFrame` 直接给出 WebFrameMain，可用它判断是否顶层 frame。
+        // 不能再拿 event.frameId 去对 CDP 的 frame.id：真机实测 event.frameId=23，
+        // 而 frameTree 里是 hex 字符串 id，两套编号对不上，全部拾取会被丢弃。
+        const senderFrame = event.senderFrame;
+        const isTop = !!senderFrame && senderFrame.top === senderFrame;
+        this.handleViewerMessage(channel, args, senderFrame?.routingId ?? event.frameId, isTop);
       });
 
-      await win.loadURL(url);
+      try {
+        await win.loadURL(url);
+      } catch (err) {
+        // 登录/单页应用会立刻改写地址或 hash，loadURL 会以 ERR_ABORTED(-3) 拒绝，
+        // 但窗口其实已经正常在目标页上了。据此判「打开失败」会让界面一直显示
+        // “窗口未打开”并禁用所有拾取按钮（真机已复现）。
+        if (!isAbortNavigation(err) || win.isDestroyed()) throw err;
+        this.onLog('warn', `打开页面时发生跳转（${(err as Error)?.message ?? String(err)}），窗口已继续加载。`);
+        await waitForStopLoading(win);
+      }
       await this.enableCdp();
 
       // 先尝试恢复上次的拾取档案，再算指纹。
@@ -255,7 +266,12 @@ export class PlatformBrowser {
   async navigate(url: string): Promise<{ ok: boolean }> {
     if (!this.win) return { ok: false };
     try {
-      await this.win.loadURL(url);
+      try {
+        await this.win.loadURL(url);
+      } catch (err) {
+        if (!isAbortNavigation(err) || this.win.isDestroyed()) throw err;
+        await waitForStopLoading(this.win);
+      }
       this.state.url = url;
       // 导航后结构必然变化，旧指纹作废并重算
       this.state.fingerprint = await this.computeFingerprint();
@@ -316,6 +332,7 @@ export class PlatformBrowser {
     channel: string,
     args: unknown[],
     senderFrameId?: number,
+    isTopFrame = false,
   ): Promise<void> {
     if (channel === 'page:pickCancelled') {
       this.state.pendingPick = null;
@@ -340,7 +357,7 @@ export class PlatformBrowser {
 
     let framePath: number[];
     try {
-      framePath = await this.resolveFramePath(senderFrameId);
+      framePath = await this.resolveFramePath(senderFrameId, isTopFrame);
     } catch (err) {
       // 定位不到来源 frame 时不硬闯——宁可丢弃并提示重拾，
       // 也不要拿一个可能是错的坐标系去填分
@@ -399,8 +416,14 @@ export class PlatformBrowser {
    *   纯逻辑部分（`framePathFromFrameId` / `flattenFramePaths`）有单测覆盖，
    *   这里只负责取树、建表、转调。
    */
-  private async resolveFramePath(senderFrameId?: number): Promise<number[]> {
+  private async resolveFramePath(senderFrameId?: number, isTopFrame = false): Promise<number[]> {
     if (!this.cdp) throw new Error('CDP 未就绪，无法确定拾取来源的 frame。');
+
+    // 顶层 frame 的 framePath 恒为 []，不需要拿 renderer 的 routingId 去 CDP frameTree 里查
+    // （两者不是同一编号体系）。真机：event.frameId=23，frameTree.frame.id 是 hex 串。
+    if (isTopFrame) return [];
+    const main = this.win?.webContents.mainFrame;
+    if (main && (senderFrameId === main.routingId || senderFrameId === main.frameTreeNodeId)) return [];
 
     const root = await this.cdp.getFrameTree();
     // flattenFramePaths 的 key 是 `frame.frame.id`（string），
@@ -634,9 +657,15 @@ export class PlatformBrowser {
     walk(tree);
 
     const fnName = event === 'page:startPick' ? '__gradingExamPageStartPick' : '__gradingExamPageStopPick';
+    const arg = event === 'page:startPick' ? JSON.stringify((payload as { kind?: string })?.kind ?? '') : '';
     const expr = `(() => {
+      const v = window.__gradingExamViewer;
+      if (v && typeof v['${fnName}'] === 'function') {
+        v['${fnName}'](${arg});
+        return true;
+      }
       if (typeof window['${fnName}'] === 'function') {
-        window['${fnName}'](${JSON.stringify(payload)});
+        window['${fnName}'](${arg});
         return true;
       }
       return false;
@@ -697,6 +726,21 @@ function labelOf(kind: PickKind): string {
 
 function samePath(a: number[], b: number[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** Chromium 在导航被重定向/SPA 改写时返回的错误码；窗口其实仍在正常加载 */
+function isAbortNavigation(err: unknown): boolean {
+  const msg = (err as Error)?.message ?? String(err);
+  return /ERR_ABORTED|\b-3\b/.test(msg);
+}
+
+function waitForStopLoading(win: BrowserWindow): Promise<void> {
+  return new Promise((resolve) => {
+    if (win.isDestroyed() || !win.webContents.isLoading()) return resolve();
+    const done = (): void => resolve();
+    win.webContents.once('did-stop-loading', done);
+    setTimeout(done, 5000);
+  });
 }
 
 export { fingerprintOf };

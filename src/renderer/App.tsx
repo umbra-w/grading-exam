@@ -9,6 +9,7 @@ import { BrowserPanel } from './panels/BrowserPanel';
 import { SinglePanel } from './panels/SinglePanel';
 import { ReviewPanel } from './panels/ReviewPanel';
 import { PaperPanel } from './panels/PaperPanel';
+import { ExamPanel } from './panels/ExamPanel';
 import { AnalysisPanel } from './panels/AnalysisPanel';
 import { SheetPanel } from './panels/SheetPanel';
 import { MiniOverlay } from './components/MiniOverlay';
@@ -26,6 +27,8 @@ function CurrentPanel({ page }: { page: PageKey }): JSX.Element {
       return <ReviewPanel />;
     case 'paper':
       return <PaperPanel />;
+    case 'exam':
+      return <ExamPanel />;
     case 'analysis':
       return <AnalysisPanel />;
     case 'settings':

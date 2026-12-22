@@ -22,6 +22,175 @@
 
 const now = Date.now();
 
+/* ---- 阅卷任务预览假数据：与 ExamArchive 的真实字段一一对应 ----
+ * 刻意造出三种状态：整份待评（张思远）、已人工给分并留痕（李雨桐）、
+ * 部分已评部分待评（王浩然），让面板里的「待评」「人工已处理」徽标、
+ * 改分记录、待评提示与排名都能在预览里被看见。 */
+function buildPreviewExamArchive() {
+  const ts = Date.now();
+  const questions = [];
+  const singleAns = ['B', 'D', 'D', 'C', 'C', 'A', 'D', 'D', 'A', 'C', 'B', 'B'];
+  const multiAns = ['AC', 'C', 'ACD', 'BD'];
+  const singleQs = singleAns.map((ans, i) => ({
+    questionId: String(i + 1), label: String(i + 1), section: '一、选择题（单选，每题 2 分）',
+    index: i + 1, type: 'choice', fullScore: 2, referenceAnswer: ans,
+  }));
+  const multiQs = multiAns.map((ans, i) => ({
+    questionId: String(i + 13), label: String(i + 13), section: '二、选择题（多选，每题 4 分）',
+    index: i + 13, type: 'choice', fullScore: 4, referenceAnswer: ans, partialScore: 2,
+  }));
+  singleQs.concat(multiQs).forEach((q) => questions.push(q));
+  const subDefs = [
+    ['17-1', '17(1)', 17, 2, '叶绿体类囊体薄膜'],
+    ['17-2', '17(2)', 17, 4, 'ATP；H2O；光能→电能→NADPH 中的化学能'],
+    ['17-3', '17(3)', 17, 2, '降低'],
+    ['17-4', '17(4)', 17, 4, '常温+CO2 处理组叶片中淀粉积累过多；单独增施 CO2 不超过 30 天，适当提高温度'],
+    ['18-1', '18(1)', 18, 4, '维持酸碱平衡（pH 稳定）；细胞渗透失水'],
+    ['18-2', '18(2)', 18, 2, 'NA+PT；酒精+PT'],
+    ['18-3', '18(3)', 18, 2, '酒精通过 NA 受体参与的途径延长屈反射时长'],
+    ['18-4', '18(4)', 18, 2, '先麻醉传入神经再麻醉传出神经'],
+    ['18-5', '18(5)', 18, 2, '刺激 A 点腓肠肌收缩；刺激 B 点电表指针不偏转'],
+    ['19-1', '19(1)', 19, 4, '隐性；2/3'],
+    ['19-2', '19(2)', 19, 4, '一对；5∶1'],
+    ['19-3', '19(3)', 19, 2, '1/2'],
+    ['19-4', '19(4)', 19, 2, '3/16'],
+    ['20-1', '20(1)', 20, 4, '分解者；三'],
+    ['20-2', '20(2)', 20, 2, '1%~4%'],
+    ['20-3', '20(3)', 20, 4, '6~10 天肉食和腐食动物平均捕获量显著增加，植食动物明显减少'],
+    ['20-4', '20(4)', 20, 2, '与 1~5 天对照，评估人工光照是否产生不可逆影响'],
+    ['21-1', '21(1)', 21, 2, '利用 PCR 获取目的基因'],
+    ['21-2', '21(2)', 21, 2, 'T4'],
+    ['21-3', '21(3)', 21, 2, '萎锈灵'],
+    ['21-4', '21(4)', 21, 2, '443'],
+    ['21-5', '21(5)', 21, 4, '①②④⑥；纤维素为碳源时导入 Pcbh2 和 yfp 的菌株发黄色荧光'],
+  ];
+  subDefs.forEach((d, i) => {
+    questions.push({
+      questionId: d[0], label: d[1], parent: String(d[2]), section: '三、非选择题（共 60 分）',
+      index: 17 + i, type: 'short', fullScore: d[3], referenceAnswer: d[4],
+    });
+  });
+  const exam = {
+    id: 'bio-2024-yongzhou-2nd-mock',
+    title: '2024届湖南省永州市高三第二次模拟考试·生物学',
+    subject: '生物学',
+    fullScore: 100,
+    questions,
+    createdAt: ts - 86400000,
+    updatedAt: ts - 3600000,
+    source: '2024届湖南省永州市高三第二次模拟生物试题（试题正文+答案解析）',
+    note: '非选择题逐空分值原卷未标注，按每题 12 分分配。',
+  };
+
+  const people = [
+    { id: 'S-P1', name: '张思远', examNo: '240101', kind: 'allPending' },
+    { id: 'S-P2', name: '李雨桐', examNo: '240102', kind: 'graded' },
+    { id: 'S-P3', name: '王浩然', examNo: '240103', kind: 'partial' },
+  ];
+  const wrongMap = {
+    'S-P1': { 4: 'A', 10: 'B' },
+    'S-P2': {},
+    'S-P3': { 1: 'A', 4: 'A', 8: 'B', 13: 'A', 14: 'CD', 16: 'BC' },
+  };
+  const parseLetters = (raw) => String(raw || '').toUpperCase().replace(/[^A-Z]/g, '').split('').sort().join('');
+
+  const sheets = [];
+  const results = [];
+  people.forEach((p, pi) => {
+    const wrong = wrongMap[p.id] || {};
+    const answers = {};
+    const details = [];
+    let subSeen = 0;
+    questions.forEach((q) => {
+      const isObj = q.type === 'choice';
+      const raw = isObj ? (wrong[q.questionId] !== undefined ? wrong[q.questionId] : q.referenceAnswer) : q.referenceAnswer;
+      answers[q.questionId] = raw;
+      if (isObj) {
+        let score = 0;
+        let comment = '回答正确';
+        let resultLocal = true;
+        if (q.partialScore !== undefined) {
+          const st = parseLetters(raw);
+          const exp = parseLetters(q.referenceAnswer);
+          if (st === exp) { score = q.fullScore; comment = '全部选对（' + st + '）'; }
+          else if (st && st.split('').every((c) => exp.includes(c))) { score = q.partialScore; comment = '选对但不全（' + st + '），得 ' + q.partialScore + ' 分'; }
+          else { score = 0; comment = '有错选（' + st + '）'; }
+        } else if (raw === q.referenceAnswer) {
+          score = q.fullScore;
+        } else if (!raw) {
+          score = 0; comment = '学生未作答';
+        } else {
+          score = 0; comment = '回答错误';
+        }
+        details.push({
+          questionId: q.questionId, index: q.index, type: q.type, score, fullScore: q.fullScore,
+          comment, hitPoints: score > 0 ? ['本地答案比对通过'] : [], missedPoints: score < q.fullScore ? ['失分'] : [],
+          local: resultLocal, confidence: 1, reviewRequested: false,
+        });
+        return;
+      }
+      subSeen += 1;
+      if (p.kind === 'allPending' || (p.kind === 'partial' && subSeen > 12)) {
+        details.push({
+          questionId: q.questionId, index: q.index, type: q.type, score: 0, fullScore: q.fullScore,
+          comment: '未评分：主观题需人工评分（或配置 AI 后重试）',
+          hitPoints: [], missedPoints: [], local: false, confidence: 0,
+          reviewRequested: true, pending: true,
+        });
+        return;
+      }
+      // 已评分的主观题：每 3 题给半分的边界情况，前两题带人工改分留痕
+      const base = subSeen % 3 === 0 ? Math.round(q.fullScore / 2) : q.fullScore;
+      const withAdj = pi === 1 && subSeen <= 2;
+      const from = base - 1;
+      details.push({
+        questionId: q.questionId, index: q.index, type: q.type,
+        score: withAdj ? base : base, fullScore: q.fullScore,
+        comment: withAdj ? '人工评分：按评分要点给分' : '要点基本齐全',
+        hitPoints: base > 0 ? ['答出关键要点'] : [],
+        missedPoints: base < q.fullScore ? ['要点不完整'] : [],
+        local: false, confidence: withAdj ? 1 : 0.82,
+        reviewRequested: false,
+        ...(withAdj ? {
+          originalScore: from,
+          adjustments: [{ at: ts - 1800000, from, to: base, note: '按评分要点给分' }],
+        } : {}),
+      });
+    });
+    const total = Math.round(details.reduce((s, d) => s + d.score, 0) * 100) / 100;
+    const fullTotal = details.reduce((s, d) => s + d.fullScore, 0);
+    const pend = details.filter((d) => d.pending).length;
+    const rev = details.filter((d) => d.reviewRequested).length;
+    const parts = [];
+    if (pend > 0) parts.push(pend + ' 题待评');
+    if (rev > 0) parts.push(rev + ' 题需复核');
+    sheets.push({
+      id: p.id, examId: exam.id, name: p.name, examNo: p.examNo, answers,
+      source: 'paste', importedAt: ts - 7200000 + pi * 60000, updatedAt: ts - 7200000 + pi * 60000,
+    });
+    results.push({
+      submissionId: p.id, name: p.name, examNo: p.examNo,
+      details, total, fullTotal, comment: parts.join('，'), gradedAt: ts - 3600000,
+    });
+  });
+  return { version: 1, exam, sheets, results, updatedAt: ts - 1800000 };
+}
+
+const previewExam = buildPreviewExamArchive();
+const previewExamSummary = {
+  id: previewExam.exam.id,
+  title: previewExam.exam.title,
+  subject: previewExam.exam.subject,
+  questionCount: previewExam.exam.questions.length,
+  fullScore: previewExam.exam.fullScore,
+  sheetCount: previewExam.sheets.length,
+  resultCount: previewExam.results.length,
+  pendingCount: previewExam.results.reduce(
+    (n, r) => n + r.details.filter((d) => d.pending).length, 0,
+  ),
+  updatedAt: previewExam.updatedAt,
+};
+
 window.gradingExam = {
   getSettings: async () => ({
     ai: {
@@ -163,6 +332,12 @@ window.gradingExam = {
   onProgress: () => () => undefined,
   onBrowserClosed: () => () => undefined,
   onAwaitConfirm: () => () => undefined,
+
+  /* ---- 阅卷任务（考试档案）假桥：与 exam:* 四个通道对应 ---- */
+  examList: async () => [previewExamSummary],
+  examGet: async (id) => (id === previewExam.exam.id ? previewExam : null),
+  examSave: async () => ({ ok: true }),
+  examDelete: async () => ({ ok: true }),
 
   // Phase 4：解析与导出。返回**真实形状**的假结果，
   // 让界面能渲染出"解析成功 + 警告"和"解析失败 + 原因"两种状态。

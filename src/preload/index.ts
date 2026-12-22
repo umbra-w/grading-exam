@@ -21,6 +21,8 @@ import type {
   AppInfo,
   AppSettings,
   BrowserKernel,
+  ExamArchive,
+  ExamSummary,
   IPC,
   LogEntry,
   LogLevel,
@@ -127,6 +129,12 @@ const api = {
     invoke('review:verdict', payload),
   reviewRemove: (payload: Parameters<IPC['review:remove']>[0]) =>
     invoke('review:remove', payload),
+
+  /* ---- 阅卷任务（考试档案） ---- */
+  examList: (): Promise<ExamSummary[]> => invoke('exam:list'),
+  examGet: (id: string): Promise<ExamArchive | null> => invoke('exam:get', id),
+  examSave: (archive: ExamArchive) => invoke('exam:save', archive),
+  examDelete: (id: string) => invoke('exam:delete', id),
 
   /* ---- 连续阅卷（Phase 5）---- */
   /*

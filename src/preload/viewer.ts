@@ -144,7 +144,9 @@ function onClick(e: MouseEvent): void {
 
   const payload: PagePick = {
     kind: pickingKind,
-    selector: primarySelector(selectorCandidates(el))?.selector ?? buildSelector(el),
+    // 主选择器必须是浏览器 querySelector 能直接解析的 CSS：role=/text= 是 Playwright 语法，
+    // 存成主选择器会让 computeFingerprint/漂移检测永远 MISSING。
+    selector: primarySelector(selectorCandidates(el), { cssOnly: true })?.selector ?? buildSelector(el),
     candidates,
     localX: r.left,
     localY: r.top,

@@ -231,7 +231,7 @@ describe('parseFile：失败路径必须说人话', () => {
     expect(['PARSE_FAILED', 'ENCRYPTED_PDF', 'SCANNED_PDF']).toContain(r.code);
     // 不能把原始英文异常直接丢给用户
     expect(r.message).toMatch(/[\u4e00-\u9fa5]/);
-  });
+  }, 30_000); // pdfjs 首次动态加载在 Windows 冷启动可超过 15 秒，5 秒默认超时会假红
 
   it('假的 docx → PARSE_FAILED 且提示 .doc 旧格式问题', async () => {
     const p = join(dir, 'fake.docx');

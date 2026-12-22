@@ -96,6 +96,13 @@ export const VISION_MODEL_PREFIXES = [
   'internvl',
   'llava',
   'deepseek-vl',
+  // 2026-09 起 deepseek-flash（V4.1 Flash）原生支持多模态图片输入；
+  // deepseek-chat 仍是纯文本模型，继续被拦截（见 ai.test.ts 的反例）。
+  'deepseek-flash',
+  'deepseek-v4-flash',
+  'deepseek-v4.1-flash',
+  'deepseek-v4.1-flash-1017',
+  'deepseek-v4.1-flash-1214',
   'yi-vision',
   'moonshot-v1-8k-vision',
   'kimi-latest',
@@ -457,6 +464,114 @@ export interface GradingDetail {
   confidence: number;
   /** 是否建议人工复核。低置信度、疑似写法、多轮分歧都由上层置 true */
   reviewRequested: boolean;
+  /**
+   * 该题尚未评分（不是 0 分）。
+   *
+   * 主观题在既没有 AI 评分也没有人工给分时置 true：score 为 0 只是占位，
+   * 界面与导出必须显示「待评」而不是把它当成学生得了 0 分（§6.1）。
+   */
+  pending?: boolean;
+  /**
+   * 人工改分 / 人工确认的历史，append-only。
+   *
+   * 为什么留在明细上而不是只写日志：一条分数被改过几次、每次理由是什么，
+   * 是复查成绩与争议时唯一能回溯的证据。首次改分前 `originalScore`
+   * 记下自动分（模型/规则分），此后不再被覆盖。
+   */
+  adjustments?: ScoreAdjustment[];
+  /** 首次人工改分前的分数（自动分或待评时的 0） */
+  originalScore?: number;
+}
+
+/** 一次人工改分/确认的记录 */
+export interface ScoreAdjustment {
+  at: number;
+  from: number;
+  to: number;
+  note: string;
+  by?: string;
+}
+
+/* ------------------------------------------------------- 阅卷任务（考试档案） */
+
+/**
+ * 一个「评分单元」——试卷上实际给分的粒度。
+ *
+ * 为什么允许把一道大题拆成多个评分单元（如 17-1、17-2）：
+ * 高考生物非选择题按空/小问给分，聚合到整题会让"哪一空不会"这种
+ * 讲评最有用的信息丢失；同时保留 `parent` 让界面与导出仍能按大题分组。
+ */
+export interface ExamQuestion {
+  /** 评分单元 id（如 "1"、"13"、"17-1"），在本试卷内唯一 */
+  questionId: string;
+  /** 显示题号（如 "17(1)"）；缺省用 questionId */
+  label?: string;
+  /** 所属大题号（如 "17"），用于分组显示；缺省同 questionId */
+  parent?: string;
+  /** 所属大题名称（如 "三、非选择题"） */
+  section?: string;
+  index: number;
+  type: QuestionType;
+  fullScore: number;
+  /** 客观题/填空题标准答案 */
+  referenceAnswer?: string;
+  /** 等价答案（可接受的其他写法，与标准答案同等得分） */
+  acceptableAnswers?: string[];
+  /** 多选题「选对但不全」的得分（未设置则按全对/全错二分） */
+  partialScore?: number;
+  /** 主观题评分要点（AI / 人工评分参考） */
+  scoringPoints?: string[];
+  /** 题干（可空，仅用于展示与 AI 提示） */
+  stem?: string;
+}
+
+export interface ExamDefinition {
+  id: string;
+  title: string;
+  subject: string;
+  /** 试卷总分；与各评分单元满分之和一致时由 validateExam 放行 */
+  fullScore: number;
+  questions: ExamQuestion[];
+  createdAt: number;
+  updatedAt: number;
+  source?: string;
+  note?: string;
+}
+
+/** 一份学生答卷（答案文本按评分单元 id 存放） */
+export interface AnswerSheet {
+  id: string;
+  examId: string;
+  name: string;
+  examNo: string;
+  /** questionId → 学生作答文本 */
+  answers: Record<string, string>;
+  source: 'manual' | 'paste' | 'image';
+  fileName?: string;
+  importedAt: number;
+  updatedAt: number;
+}
+
+/** 一次完整阅卷任务落盘后的档案（试卷 + 答卷 + 成绩） */
+export interface ExamArchive {
+  version: 1;
+  exam: ExamDefinition;
+  sheets: AnswerSheet[];
+  results: StudentResult[];
+  updatedAt: number;
+}
+
+/** 任务列表里的摘要（不携带整份答卷，列表加载才快） */
+export interface ExamSummary {
+  id: string;
+  title: string;
+  subject: string;
+  questionCount: number;
+  fullScore: number;
+  sheetCount: number;
+  resultCount: number;
+  pendingCount: number;
+  updatedAt: number;
 }
 
 export interface StudentAnswer {
@@ -881,6 +996,25 @@ export interface IPC {
 
   /** 从队列里移除一条（已处理的，或误入队的） */
   'review:remove': (payload: { id: string }) => { ok: boolean; removed: number };
+
+  /* --------------------------------------------------- 阅卷任务（考试档案） */
+
+  /**
+   * 任务列表。只返回摘要（不含答卷明细），避免启动时把整库塞过 IPC。
+   * 摘要里的 pendingCount 由主进程按统一口径统计，界面不自己再算。
+   */
+  'exam:list': () => ExamSummary[];
+  /** 读取一份完整档案（试卷 + 答卷 + 成绩）；不存在返回 null */
+  'exam:get': (id: string) => ExamArchive | null;
+  /**
+   * 保存/更新一份档案（按 exam.id 幂等覆盖）。
+   *
+   * 保存前做主进程侧校验（id / 题目 / 结果形状），不合格直接拒绝并说明原因——
+   * 坏数据一旦写进档案，下次打开就会以"看起来正常"的空统计出现。
+   */
+  'exam:save': (archive: ExamArchive) => { ok: boolean; error?: string };
+  /** 删除一份档案 */
+  'exam:delete': (id: string) => { ok: boolean; error?: string };
 }
 
 /**

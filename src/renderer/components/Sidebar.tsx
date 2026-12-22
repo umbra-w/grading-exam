@@ -17,6 +17,7 @@ interface NavDef {
 const NAV: NavDef[] = [
   { key: 'sheet', label: '答题卡批改', glyph: '❐', title: '本地答题卡批改：切片批改、0 Token 客观题填涂识别、红笔批注与试卷导出', done: true },
   { key: 'paper', label: '整卷阅卷', glyph: '▤', title: '批量识别与成绩录入：照片识别、客观题比对与总分汇总', done: true },
+  { key: 'exam', label: '阅卷任务', glyph: '▦', title: '考试档案与完整阅卷流程：导入学生答卷、客观题本地判分、主观题人工给分、排名与导出', done: true },
   { key: 'browser', label: '浏览器阅卷', glyph: '◈', title: '拾取与窗口已可用；连续阅卷待实现', done: true },
   { key: 'single', label: '智能阅卷', glyph: '✎', title: '单题批改：客观题本地比对 + 主观题 AI 评分', done: true },
   { key: 'review', label: '复核队列', glyph: '☑', title: '人工复核低置信度评分：改分、翻转评分点、确认或排除', done: true },

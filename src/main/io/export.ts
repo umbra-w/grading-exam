@@ -93,14 +93,16 @@ export function buildWorkbookRows(report: PaperReport): DetailRow[] {
       continue;
     }
     for (const d of s.details) {
-      const needsReview = d.confidence < 0.75;
+      // 待评题：score 只是占位 0，不能导出成"得 0 分"（缺分≠0分）
+      const pending = Boolean(d.pending);
+      const needsReview = pending || d.confidence < 0.75;
       rows.push({
         姓名: s.name,
         考号: s.examNo,
         题号: d.questionId,
         题型: typeLabel(d.type),
         满分: String(d.fullScore),
-        得分: String(d.score),
+        得分: pending ? '待评' : String(d.score),
         得分点: d.hitPoints.join('；'),
         失分点: d.missedPoints.join('；'),
         评语: d.comment,
@@ -195,8 +197,10 @@ export function buildMarkdown(report: PaperReport): string {
     for (const d of s.details) {
       const hit = d.hitPoints.join('；') || '—';
       const miss = d.missedPoints.join('；') || '—';
+      // 待评不能写成 0 分（导出件会被当作成绩依据）
+      const scoreCell = d.pending ? '待评' : String(d.score);
       lines.push(
-        `| ${d.questionId} | ${typeLabel(d.type)} | ${d.score} | ${d.fullScore} | ${hit} | ${miss} |`,
+        `| ${d.questionId} | ${typeLabel(d.type)} | ${scoreCell} | ${d.fullScore} | ${hit} | ${miss} |`,
       );
     }
     lines.push('');
@@ -205,9 +209,11 @@ export function buildMarkdown(report: PaperReport): string {
   return lines.join('\n');
 }
 
-/** 需要人工复核的学生（用于导出时提示） */
+/** 需要人工处理（低置信度或待评）的学生（用于导出时提示） */
 export function lowConfidenceStudents(report: PaperReport, threshold = 0.75): StudentResult[] {
-  return report.results.filter((s) => s.details.some((d) => d.confidence < threshold));
+  return report.results.filter((s) =>
+    s.details.some((d) => Boolean(d.pending) || d.confidence < threshold),
+  );
 }
 
 /* ---------------------------------------------------- 空值与数据问题的呈现 */

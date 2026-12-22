@@ -78,6 +78,12 @@ export function buildRequestBody(
     // DeepSeek 兼容写法；Zhipu/Qwen 的兼容端点会忽略未知字段，无副作用
     body.thinking = { type: 'disabled' };
     body.enable_thinking = false;
+    // vLLM / 自建网关只认 chat_template_kwargs（实测 deepseek-v4.1-flash 在
+    // vllm-0.32 上仅传顶层字段时 reasoning_tokens 照常生成）。官方 API 不塞，
+    // 避免未知字段被严格校验拒绝。
+    if (!/api\.deepseek\.com/i.test(cfg.baseUrl)) {
+      body.chat_template_kwargs = { enable_thinking: false, thinking: false };
+    }
   }
 
   if (opts.json) body.response_format = { type: 'json_object' };
