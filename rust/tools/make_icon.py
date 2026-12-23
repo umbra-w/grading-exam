@@ -1,22 +1,19 @@
 """生成 StarPaper 应用图标、三种主题的 Logo 与导航图标。
 
-应用图标按 Freeicon 的 flat / two-color 图标合集思路制作：
-纯色渐变的圆形底板 + 一个白色剪影。中心剪影取自 Freeicon「机器人 填充」
-（作者 Dave Gandy，个人及商业用途免费），造型不改动，只反白显示。
-三种主题只换圆形底板的渐变；导航图标沿用 1.8px 线性图标。
+应用图标直接使用用户提供的图稿：rust/tools/assets/icon-art.png
+（纸页折角 + 黄色星星的手绘风格图，已裁切、去外侧白底，内容不做改动）。
+本脚本只做：按高度铺满放入 1024×1024 透明方形母版、缩放到各尺寸、拼多尺寸 ICO；
+同时导出三套主题的侧栏 Logo（同一图稿）与八个线性导航图标。
 
 运行：python rust/tools/make_icon.py
-依赖：Microsoft Edge 或 Google Chrome（无头渲染带渐变的 SVG）、Pillow。
+依赖：Pillow。无需浏览器或外部渲染器。
 """
 
 from __future__ import annotations
 
 import base64
 import io
-import os
-import shutil
-import subprocess
-import tempfile
+import struct
 from pathlib import Path
 
 from PIL import Image
@@ -26,114 +23,31 @@ REPO = ROOT.parent
 ICON_DIR = ROOT / "ui" / "icons"
 ASSET_DIR = ROOT / "assets"
 BUILD_ICON_DIR = REPO / "build"
-GLYPH = ROOT / "tools" / "assets" / "robot-fill.png"
+ART = ROOT / "tools" / "assets" / "icon-art.png"
 
 for d in (ICON_DIR, ASSET_DIR, BUILD_ICON_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-# 三种主题：圆形底板的渐变起止色
-STYLES = {
-    "indigo": ("#6978FF", "#4B55E8", "#7B3FE4"),
-    "azure": ("#5DB8FF", "#2B7BE8", "#1E55C8"),
-    "violet": ("#C08CFF", "#8554EA", "#5C35C8"),
-}
+STYLES = ("indigo", "azure", "violet")
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
-RENDER_SIZE = 1024
+MASTER_SIZE = 1024
 LOGO_SIZE = 128
 
 
-def find_browser() -> Path:
-    """图标生成用本机已有的 Chromium 浏览器渲染 SVG，找不到就报错。"""
-    env = os.environ.get("STARPAPER_ICON_BROWSER") or os.environ.get("EDGE_PATH") or os.environ.get("CHROME_PATH")
-    if env and Path(env).exists():
-        return Path(env)
-    for name in ("msedge", "msedge.exe", "chrome", "chrome.exe", "google-chrome", "chromium"):
-        p = shutil.which(name)
-        if p:
-            return Path(p)
-    candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    ]
-    for c in candidates:
-        if Path(c).exists():
-            return Path(c)
-    raise SystemExit("未找到 Microsoft Edge 或 Google Chrome，无法渲染图标。可用 STARPAPER_ICON_BROWSER 指定浏览器路径。")
-
-
-def glyph_data_uri() -> str:
-    """中心剪影的内嵌 PNG（白色 + alpha）。"""
-    img = Image.open(GLYPH).convert("RGBA")
-    alpha = img.getchannel("A")
-    white = Image.new("RGBA", img.size, (255, 255, 255, 0))
-    white.putalpha(alpha)
-    buf = io.BytesIO()
-    white.save(buf, "PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-
-
-def app_icon_svg(name: str, width: int = 256, height: int = 256) -> str:
-    g0, g1, g2 = STYLES[name]
-    uri = glyph_data_uri()
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 256 256">
-<defs>
-  <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1">
-    <stop offset="0" stop-color="{g0}"/>
-    <stop offset="0.52" stop-color="{g1}"/>
-    <stop offset="1" stop-color="{g2}"/>
-  </linearGradient>
-  <radialGradient id="hi" cx="0.34" cy="0.24" r="0.75">
-    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
-    <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.04"/>
-    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-  </radialGradient>
-  <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
-    <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#0A1040" flood-opacity="0.38"/>
-  </filter>
-</defs>
-<circle cx="128" cy="128" r="116" fill="url(#bg)"/>
-<circle cx="128" cy="128" r="116" fill="url(#hi)"/>
-<circle cx="128" cy="128" r="114.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="2.2"/>
-<image href="{uri}" x="52" y="54" width="152" height="152" filter="url(#sh)"/>
-</svg>
-'''
-
-
-def render_svg(svg: str, out_png: Path, size: int = RENDER_SIZE) -> None:
-    """用无头浏览器把 SVG 渲染成透明背景 PNG。"""
-    browser = find_browser()
-    with tempfile.TemporaryDirectory(prefix="starpaper-icon-") as tmp:
-        tmp_path = Path(tmp)
-        svg_path = tmp_path / "icon.svg"
-        svg_path.write_text(svg.replace('width="256" height="256"', f'width="{size}" height="{size}"', 1), encoding="utf-8")
-        profile = tmp_path / "profile"
-        shot = tmp_path / "shot.png"
-        args = [
-            str(browser),
-            "--headless=new",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--hide-scrollbars",
-            f"--user-data-dir={profile}",
-            "--default-background-color=00000000",
-            f"--window-size={size},{size}",
-            "--force-device-scale-factor=1",
-            f"--screenshot={shot}",
-            svg_path.resolve().as_uri(),
-        ]
-        subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)
-        if not shot.exists():
-            raise SystemExit(f"浏览器没有生成图标截图：{out_png}")
-        shutil.copyfile(shot, out_png)
+def build_master() -> Image.Image:
+    """把图稿按高度放进透明方形母版（左右保留空白，不拉伸变形）。"""
+    art = Image.open(ART).convert("RGBA")
+    margin = 20
+    ratio = min((MASTER_SIZE - 2 * margin) / art.width, (MASTER_SIZE - 2 * margin) / art.height)
+    nw, nh = round(art.width * ratio), round(art.height * ratio)
+    resized = art.resize((nw, nh), Image.LANCZOS)
+    master = Image.new("RGBA", (MASTER_SIZE, MASTER_SIZE), (0, 0, 0, 0))
+    master.alpha_composite(resized, ((MASTER_SIZE - nw) // 2, (MASTER_SIZE - nh) // 2))
+    return master
 
 
 def write_ico(path: Path, png_bytes: dict[int, bytes]) -> None:
     """PNG-in-ICO：6 字节头 + 每张 16 字节目录项 + PNG 数据。"""
-    import struct
-
     header = struct.pack("<HHH", 0, 1, len(png_bytes))
     data = bytearray()
     offset = 6 + 16 * len(png_bytes)
@@ -141,6 +55,20 @@ def write_ico(path: Path, png_bytes: dict[int, bytes]) -> None:
         header += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(png), offset + len(data))
         data.extend(png)
     path.write_bytes(header + data)
+
+
+def png_bytes(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def embedded_svg(png: bytes, size: int) -> str:
+    b64 = base64.b64encode(png).decode("ascii")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}">'
+        f'<image href="data:image/png;base64,{b64}" x="0" y="0" width="{size}" height="{size}"/></svg>\n'
+    )
 
 
 def nav_icon(name: str, body: str) -> None:
@@ -153,36 +81,29 @@ def nav_icon(name: str, body: str) -> None:
 
 
 def main() -> None:
-    if not GLYPH.exists():
-        raise SystemExit(f"缺少中心剪影素材：{GLYPH}")
+    if not ART.exists():
+        raise SystemExit(f"缺少图标图稿：{ART}")
 
-    # 三种主题的圆形 Logo（界面侧栏直接加载 PNG，避免 Slint 对 SVG 内嵌图片的支持差异）
+    master = build_master()
+    frames = {s: master.resize((s, s), Image.LANCZOS) for s in sorted(set(ICON_SIZES) | {256})}
+
+    # 应用主图标 + 旧版 Electron 构建图标
+    frames[256].save(ASSET_DIR / "icon.png", "PNG")
+    frames[256].save(BUILD_ICON_DIR / "icon.png", "PNG")
+    (ASSET_DIR / "icon.svg").write_text(embedded_svg(png_bytes(frames[256]), 256), encoding="utf-8")
+    png_map = {s: png_bytes(frames[s]) for s in ICON_SIZES}
+    write_ico(ASSET_DIR / "icon.ico", png_map)
+    write_ico(BUILD_ICON_DIR / "icon.ico", png_map)
+
+    # 三套主题的侧栏 Logo：图稿本身配色独立于主题，三份保持一致（PNG 供 Slint 直接加载）
+    logo = master.resize((LOGO_SIZE, LOGO_SIZE), Image.LANCZOS)
+    logo_bytes = png_bytes(logo)
+    logo_svg = embedded_svg(logo_bytes, LOGO_SIZE)
     for name in STYLES:
-        (ICON_DIR / f"logo-{name}.svg").write_text(app_icon_svg(name), encoding="utf-8")
-        with tempfile.TemporaryDirectory(prefix="starpaper-logo-") as tmp:
-            master = Path(tmp) / "logo.png"
-            render_svg(app_icon_svg(name, RENDER_SIZE, RENDER_SIZE), master)
-            Image.open(master).convert("RGBA").resize((LOGO_SIZE, LOGO_SIZE), Image.LANCZOS).save(ICON_DIR / f"logo-{name}.png", "PNG")
+        (ICON_DIR / f"logo-{name}.png").write_bytes(logo_bytes)
+        (ICON_DIR / f"logo-{name}.svg").write_text(logo_svg, encoding="utf-8")
 
-    # 应用主图标：一次渲染到 1024 再缩到各尺寸
-    (ASSET_DIR / "icon.svg").write_text(app_icon_svg("indigo"), encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="starpaper-master-") as tmp:
-        master = Path(tmp) / "master.png"
-        render_svg(app_icon_svg("indigo", RENDER_SIZE, RENDER_SIZE), master)
-        big = Image.open(master).convert("RGBA")
-        if big.size != (RENDER_SIZE, RENDER_SIZE):
-            big = big.resize((RENDER_SIZE, RENDER_SIZE), Image.LANCZOS)
-        frames = {s: big.resize((s, s), Image.LANCZOS) for s in sorted(set(ICON_SIZES) | {256})}
-        frames[256].save(ASSET_DIR / "icon.png", "PNG")
-        frames[256].save(BUILD_ICON_DIR / "icon.png", "PNG")
-        png_map = {}
-        for s in ICON_SIZES:
-            buf = io.BytesIO()
-            frames[s].save(buf, "PNG")
-            png_map[s] = buf.getvalue()
-        write_ico(ASSET_DIR / "icon.ico", png_map)
-        write_ico(BUILD_ICON_DIR / "icon.ico", png_map)
-
+    # 导航图标沿用 1.8px 线性风格
     nav_icon(
         "sheet",
         '<rect x="3.5" y="4" width="17" height="16" rx="3"/>'

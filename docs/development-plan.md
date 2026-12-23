@@ -43,7 +43,7 @@ cargo build --release -> Finished; starpaper.exe = 13.82 MB
 | 任务 | 状态 | 说明 |
 |---|---|---|
 | 八个面板迁移到 Slint；三种风格 × 深浅；新图标 | DONE | 40 张截图核对外观 |
-| 应用图标改为 Freeicon 风格：圆形渐变底板 + 机器人剪影；侧栏 Logo 改用 PNG | DONE | 按用户给出的 Freeicon 合集重做；素材来源与许可见 `rust/tools/assets/robot-fill.md`；`check_icon` 像素校验通过 |
+| 应用图标改用用户提供的图稿（透明纸页 + 黄色星星）；侧栏 Logo 改用 PNG | DONE | 仅裁切去白底，不重画内容；来源与处理见 `rust/tools/assets/icon-art.md`；`check_icon` 像素校验通过 |
 | 侧栏改为圆角面板，设置固定左下角；设置页与浏览器页的次要选项收进折叠区 | DONE | 截图核对；其余页面的折叠整理未做 |
 | 拾取配置保存与恢复；在截图上点选坐标（用于跨域 iframe） | DONE | 已接通坐标模式的填分与提交 |
 | 移植坐标逻辑、提交闸门、单份填分重试 | DONE | 有测试，但闸门尚未接入流程 |
