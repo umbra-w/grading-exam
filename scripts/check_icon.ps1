@@ -1,9 +1,10 @@
 # 用像素统计校验 StarPaper 图标（png + ico + 三种主题 Logo）。
 #
-# 当前图标来自用户提供的图稿：透明圆角纸页 + 深色描边 + 黄色星星。
+# 当前图标来自用户提供的图稿：圆角方形渐变底板 + 镂空纸页 + 深色描边 + 黄色星星。
 # 检查项：
-#   1. 256×256，四角透明、中心不透明（纸页外的白底已去掉）
-#   2. 有深色描边、有黄色星星、有白色纸面（说明图稿确实画进去了）
+#   1. 256×256，四角透明、中心不透明（圆角外透明）
+#   2. 有深色描边、有黄色星星；白纸区域已挖空（白色残留很少），透明区域明显增多
+#      —— 纸页内部透明，浅色/深色背景下会透出背景
 #   3. icon.ico 是多尺寸 PNG-in-ICO，build/icon.png 与 rust/assets/icon.png 一致
 #   4. 三种主题 Logo 的 PNG 与 SVG 都存在，且与母版一致
 Add-Type -AssemblyName System.Drawing
@@ -53,11 +54,11 @@ if ($cornerA | Where-Object { $_ -gt 8 }) { $fail += '四角不透明（应去�
 if ($centerA -lt 200) { $fail += '中心透明（图稿没画上）' }
 
 # 2. 图稿元素占比（按 256×256 实测调过阈值）
-if ((Share $dark) -lt 5) { $fail += "深色描边占比过低（$(Share $dark)%）" }
+if ((Share $dark) -lt 6) { $fail += "深色描边占比过低（$(Share $dark)%）" }
 if ((Share $yellow) -lt 1) { $fail += "黄色星星占比过低（$(Share $yellow)%）" }
-if ((Share $white) -lt 25) { $fail += "白色纸面占比过低（$(Share $white)%）" }
+if ((Share $white) -gt 5) { $fail += "白色残留过多（$(Share $white)%）—— 纸面可能没有镂空" }
 if ((Share $bg) -lt 25) { $fail += "圆角底板占比过低（$(Share $bg)%）—— 底板可能没画上" }
-if ((Share $transparent) -lt 15) { $fail += "透明区域过少（$(Share $transparent)%）—— 圆角外应透明" }
+if ((Share $transparent) -lt 38) { $fail += "透明区域过少（$(Share $transparent)%）—— 纸面可能没有镂空" }
 $bmp.Dispose()
 
 # 3. ICO 多尺寸与 build 副本一致
@@ -101,5 +102,5 @@ if ($fail.Count) {
     $fail | ForEach-Object { Write-Host "    · $_" }
     exit 1
 }
-Write-Host "`n  ✓ 图标通过：圆角方形透明底、蓝紫底板、深色描边、黄色星星、纸面占比正常、ICO 多尺寸、三套主题 Logo 齐全"
+Write-Host "`n  ✓ 图标通过：圆角方形透明底、蓝紫底板、纸面镂空、深色描边、黄色星星、ICO 多尺寸、三套主题 Logo 齐全"
 exit 0

@@ -1,10 +1,11 @@
 """生成 StarPaper 应用图标、三种主题的 Logo 与导航图标。
 
 应用图标使用用户提供的图稿：rust/tools/assets/icon-art.png
-（纸页折角 + 黄色星星的手绘风格图，已裁切、去外侧白底，内容不做改动）。
+（纸页折角 + 黄色星星的手绘风格图，已裁切、去外侧白底）。
 为符合现代桌面图标的比例：外面加 1024×1024 圆角方形底板（四周留 10/256 透明边、圆角约 23%），
-图稿不再撑满高度，而是缩放到 80% 高、水平居中，让整体轮廓是协调的圆角方形。
-三种主题只换底板渐变：靛墨（蓝紫）、黛蓝（天蓝）、绛紫（淡紫）。图稿本身不变。
+图稿缩放到 80% 高、水平居中。底板做成镂空：纸页内部的白色填充挖空为透明，
+只保留墨线、黄色星星与细节；在浅色背景上纸页显出浅色线稿，在深色背景上透出深色底、星星更醒目。
+三种主题只换底板渐变：靛墨（蓝紫）、黛蓝（天蓝）、绛紫（淡紫）。
 
 运行：python rust/tools/make_icon.py
 依赖：Python + Pillow + numpy。
@@ -19,7 +20,7 @@ import struct
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
@@ -56,8 +57,32 @@ def rounded_mask(size: int, box: tuple[int, int, int, int], radius: int) -> Imag
     return big.resize((size, size), Image.LANCZOS)
 
 
+def smoothstep(x: np.ndarray, e0: float, e1: float) -> np.ndarray:
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def artwork_layers() -> tuple[Image.Image, Image.Image, Image.Image]:
+    """把图稿拆成：原始颜色、前景墨线/上色层 alpha、纸面镂空 alpha。
+
+    白纸（低饱和、高亮度）变成镂空；墨线、黄色星星、青绿点缀保留为前景。
+    处理在原始 948×1267 尺寸进行，之后统一缩放到 80% 高度。
+    """
+    art = Image.open(ART).convert("RGBA")
+    arr = np.asarray(art).astype(np.float32)
+    rgb = arr[:, :, :3]
+    alpha = arr[:, :, 3] / 255.0
+    lum = rgb.mean(axis=2)
+    sat = rgb.max(axis=2) - rgb.min(axis=2)
+    # 亮且低饱和 → 白纸；黄色/青色饱和 → 保留；深色 → 保留
+    white_like = smoothstep(lum, 200.0, 236.0) * (1.0 - smoothstep(sat, 25.0, 55.0))
+    fg_alpha = Image.fromarray(np.clip(alpha * (1.0 - white_like) * 255.0, 0, 255).astype(np.uint8)).convert("L")
+    hole_alpha = Image.fromarray(np.clip(alpha * white_like * 255.0, 0, 255).astype(np.uint8)).convert("L")
+    return art, fg_alpha, hole_alpha
+
+
 def build_tile(name: str, size: int = MASTER_SIZE) -> Image.Image:
-    """圆角渐变底板 + 柔和投影 + 居中的用户图稿。"""
+    """圆角渐变底板（纸面区域挖空）+ 居中的用户图稿墨线与上色层。"""
     g0, g1 = STYLES[name]
     c0 = np.array([int(g0[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
     c1 = np.array([int(g1[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
@@ -98,26 +123,26 @@ def build_tile(name: str, size: int = MASTER_SIZE) -> Image.Image:
     rim_layer.putalpha(rim_alpha)
     tile = Image.alpha_composite(tile, rim_layer)
 
-    # 图稿：缩放到 80% 高并居中，不拉伸
-    art = Image.open(ART).convert("RGBA")
+    # 图稿分层：缩放到 80% 高并居中，不拉伸
+    art, fg_alpha, hole_alpha = artwork_layers()
     target_h = int(size * ART_HEIGHT)
     ratio = target_h / art.height
     nw, nh = round(art.width * ratio), round(art.height * ratio)
     art_s = art.resize((nw, nh), Image.LANCZOS)
+    fg_alpha_s = fg_alpha.resize((nw, nh), Image.LANCZOS)
+    hole_alpha_s = hole_alpha.resize((nw, nh), Image.LANCZOS)
     ax, ay = (size - nw) // 2, (size - nh) // 2
 
-    # 柔和投影（深靛蓝，偏移向下）
-    sh = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    sh_alpha = art_s.getchannel("A").point(lambda v: int(v * 0.30))
-    sh_color = Image.new("RGBA", (nw, nh), (24, 28, 86, 0))
-    sh_color.putalpha(sh_alpha)
-    sh.alpha_composite(sh_color, (ax, ay + int(size * 0.016)))
-    sh = sh.filter(ImageFilter.GaussianBlur(size * 0.014))
-    # 投影裁到底板内
-    sh_a = Image.composite(sh.getchannel("A"), Image.new("L", (size, size), 0), mask)
-    sh.putalpha(sh_a)
-    tile = Image.alpha_composite(tile, sh)
-    tile.alpha_composite(art_s, (ax, ay))
+    # 镂空：把白纸区域从底板 alpha 里减掉，让桌面/侧栏背景透出来
+    holes = Image.new("L", (size, size), 0)
+    holes.paste(hole_alpha_s, (ax, ay))
+    cut_alpha = ImageChops.subtract(mask, holes)
+    tile.putalpha(cut_alpha)
+
+    # 前景：只画墨线、黄色星星与细节
+    fg = art_s.copy()
+    fg.putalpha(fg_alpha_s)
+    tile.alpha_composite(fg, (ax, ay))
     return tile
 
 

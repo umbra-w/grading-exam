@@ -3,7 +3,7 @@
 # 应用图标使用用户提供的图稿：rust/tools/assets/icon-art.png
 # （纸页折角 + 黄色星星的手绘风格图，已裁切、去外侧白底；来源见 rust/tools/assets/icon-art.md）。
 # 本脚本把图稿按 80% 高度居中放进圆角方形渐变底板（三套主题各一色），
-# 再缩放、拼多尺寸 ICO 与导出侧栏 Logo，不重绘图稿内容。
+# 并把白纸区域挖空成透明（镂空），只留墨线、黄色星星与细节；再缩放、拼多尺寸 ICO 与导出侧栏 Logo。
 #
 # 一次生成：
 #   rust/assets/icon.{png,ico,svg}                Rust 桌面版（Slint / exe 资源）
