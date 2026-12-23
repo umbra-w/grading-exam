@@ -37,7 +37,7 @@ import {
 import { getPickProfile, setPickProfile } from '../store';
 
 /** 拾取用的分区：独立 session 避免与主界面共享 cookie/缓存 */
-const PARTITION = 'persist:grading-exam-platform';
+const PARTITION = 'persist:starpaper-platform';
 
 export interface BrowserState {
   open: boolean;
@@ -131,7 +131,7 @@ export class PlatformBrowser {
         width: 1280,
         height: 900,
         show: true,
-        title: '阅卷平台 — Grading_exam',
+        title: '阅卷平台 — StarPaper',
         webPreferences: {
           // 平台页面绝不允许拿到 Node：这是安全边界，不是可调选项
           nodeIntegration: false,
@@ -656,10 +656,10 @@ export class PlatformBrowser {
     };
     walk(tree);
 
-    const fnName = event === 'page:startPick' ? '__gradingExamPageStartPick' : '__gradingExamPageStopPick';
+    const fnName = event === 'page:startPick' ? '__starPaperPageStartPick' : '__starPaperPageStopPick';
     const arg = event === 'page:startPick' ? JSON.stringify((payload as { kind?: string })?.kind ?? '') : '';
     const expr = `(() => {
-      const v = window.__gradingExamViewer;
+      const v = window.__starPaperViewer;
       if (v && typeof v['${fnName}'] === 'function') {
         v['${fnName}'](${arg});
         return true;

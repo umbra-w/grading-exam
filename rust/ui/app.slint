@@ -1,4 +1,4 @@
-// Grading_exam 桌面界面（Slint）外壳：侧栏、顶栏、提示条、页面容器、日志抽屉、状态栏。
+// StarPaper 桌面界面（Slint）外壳：侧栏、顶栏、提示条、页面容器、日志抽屉、状态栏。
 // 各页面在 pages/ 下，主题与基础组件在 theme.slint / widgets.slint。
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -50,7 +50,7 @@ component NavItem inherits Rectangle {
 
 // 当前展开的那条复核记录的编辑草稿。放在全局里，列表项内的输入框可以直接双向绑定。
 export component AppWin inherits Window {
-    title: "Grading_exam · AI 智能阅卷助手";
+    title: "StarPaper · AI 智能阅卷助手";
     icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 860px;
@@ -119,7 +119,7 @@ export component AppWin inherits Window {
                         VerticalLayout {
                             alignment: center;
                             spacing: 0px;
-                            Text { text: "Grading_exam"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                            Text { text: "StarPaper"; color: Theme.text; font-size: 15px; font-weight: 600; }
                             Text { text: "AI 智能阅卷助手"; color: Theme.faint; font-size: 11.5px; }
                         }
                     }

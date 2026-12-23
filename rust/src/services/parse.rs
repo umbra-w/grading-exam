@@ -729,7 +729,7 @@ mod tests {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
             let mut path = std::env::temp_dir();
             path.push(format!(
-                "grading-exam-parse-{}-{}-{}-{}",
+                "starpaper-parse-{}-{}-{}-{}",
                 tag,
                 std::process::id(),
                 crate::model::now_ms(),

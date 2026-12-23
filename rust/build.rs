@@ -23,15 +23,15 @@ fn main() {
         let icon = manifest.join("assets/icon.ico");
         if icon.exists() {
             println!("cargo:rerun-if-changed={}", icon.display());
-            let rc = out.join("grading-exam.rc");
+            let rc = out.join("starpaper.rc");
             std::fs::write(&rc, format!("1 ICON \"{}\"\n", icon.display().to_string().replace('\\', "\\\\"))).unwrap();
             let (mut cmd, artifact) = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-                let res = out.join("grading-exam.res");
+                let res = out.join("starpaper.res");
                 let mut cmd = Command::new("rc.exe");
                 cmd.args(["/nologo", "/fo"]).arg(&res).arg(&rc);
                 (cmd, res)
             } else {
-                let obj = out.join("grading-exam-icon.o");
+                let obj = out.join("starpaper-icon.o");
                 let mut cmd = Command::new("windres");
                 cmd.arg(&rc).args(["-O", "coff", "-o"]).arg(&obj);
                 (cmd, obj)

@@ -1,4 +1,4 @@
-# SPEC — Grading_exam · 桌面端 AI 智能阅卷助手
+# SPEC — StarPaper · 桌面端 AI 智能阅卷助手
 
 设计参考：知乎项目 `project/detail/240786`「YJAI · 阅卷AI」v1.2.18。
 本 SPEC 由产品业务需求与更新日志演进而来，是**独立实现依据**，不含任何原软件私有代码/素材。
@@ -14,7 +14,7 @@
 | 授权激活 / 解锁串 / 机器码 / 试用期 | 有，买断制 | **开箱即用，无硬件绑定** |
 | 浏览器自动化阅卷 | 专业版专属 | 全部功能可用 |
 | 数据出网 | 仅调用用户配置的 AI 服务 | 同（默认仅本机） |
-| 品牌名 / 图标 / UI 素材 | 私有 | 使用 `Grading_exam` 纯净自研资产 |
+| 品牌名 / 图标 / UI 素材 | 私有 | 使用 `StarPaper` 纯净自研资产 |
 | 许可 | 商业闭源 | MIT |
 | 能力声明 | 营销口径 | **只声明已验证范围**（见 §3.6） |
 
@@ -256,7 +256,7 @@ tests/fixtures/   三个回归夹具页（普通 DOM / 跨域 iframe / Canvas）
 | [ARCH.md](ARCH.md) | 分层与目录设计 |
 | [STATUS.md](STATUS.md) | 当前进度与环境须知 |
 | [tests/fixtures/README.md](tests/fixtures/README.md) | 回归夹具页使用说明 |
-| `../Grading_exam_research/YJAI_调研报告.md` | 竞品调研与证据存档 |
+| `../StarPaper_research/YJAI_调研报告.md` | 竞品调研与证据存档 |
 
 ---
 

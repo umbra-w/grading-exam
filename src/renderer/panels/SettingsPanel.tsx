@@ -20,7 +20,7 @@ export function SettingsPanel(): JSX.Element {
 
   useEffect(() => {
     let alive = true;
-    window.gradingExam
+    window.starPaper
       .getSettings()
       .then((s) => {
         if (alive) setDraft(s);
@@ -64,13 +64,13 @@ export function SettingsPanel(): JSX.Element {
       model: p.defaultModel,
       disableThinking: p.disableThinking,
     });
-    void window.gradingExam.writeLog('info', `已切换供应商预设：${p.label}（${p.defaultModel}）`);
+    void window.starPaper.writeLog('info', `已切换供应商预设：${p.label}（${p.defaultModel}）`);
   }
 
   async function onSave(): Promise<void> {
     setSaving(true);
     try {
-      const saved = await window.gradingExam.saveSettings(draft!);
+      const saved = await window.starPaper.saveSettings(draft!);
       setDraft(saved);
     } finally {
       setSaving(false);
@@ -79,10 +79,10 @@ export function SettingsPanel(): JSX.Element {
 
   async function onTest(): Promise<void> {
     setTestResult('测试中…');
-    await window.gradingExam.writeLog('info', '开始测试 AI 连接…');
+    await window.starPaper.writeLog('info', '开始测试 AI 连接…');
     // ai:test 通道已在 Phase 1 接上（client.testConnection）。
     // 这里此前写死「Phase 1 未实现」——那是过期文案，会让人以为功能没做。
-    const r = await window.gradingExam.aiTest(draft!.ai);
+    const r = await window.starPaper.aiTest(draft!.ai);
     setTestResult(
       r.ok
         ? `连接成功（模型 ${r.diag?.model ?? '未知'}，返回 ${r.text.slice(0, 40) || '空'}）`
@@ -91,14 +91,14 @@ export function SettingsPanel(): JSX.Element {
   }
 
   async function onPickExportDir(): Promise<void> {
-    const r = await window.gradingExam.pickDir();
+    const r = await window.starPaper.pickDir();
     if (!r.canceled && r.path) {
       setDraft({ ...draft!, general: { ...draft!.general, exportDir: r.path } });
     }
   }
 
   async function onResetUsage(): Promise<void> {
-    await window.gradingExam.resetUsage();
+    await window.starPaper.resetUsage();
     setUsage({ prompt: 0, completion: 0, total: 0, costCNY: 0 } as TokenUsage);
   }
 

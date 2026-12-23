@@ -87,7 +87,7 @@ fn log_text(app: &GradingApp) -> String {
 pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
     let ui = AppWin::new()?;
     ui.set_page(Page::default_index());
-    if let Ok(key) = std::env::var("GRADING_EXAM_START_PAGE") {
+    if let Ok(key) = std::env::var("STARPAPER_START_PAGE") {
         if let Some(i) = Page::index_of(key.trim()) {
             ui.set_page(i);
         }
@@ -95,7 +95,7 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
     sync_theme(&ui, &app);
     ui.set_version_text(env!("CARGO_PKG_VERSION").into());
     ui.set_log_text(log_text(&app).into());
-    app.log(LogLevel::Info, "Grading_exam 已启动（Slint 界面）");
+    app.log(LogLevel::Info, "StarPaper 已启动（Slint 界面）");
 
     let state: SharedState = Rc::new(RefCell::new(app));
 

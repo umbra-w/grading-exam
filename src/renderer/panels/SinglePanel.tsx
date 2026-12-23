@@ -94,7 +94,7 @@ export function SinglePanel(): JSX.Element {
     setOptimizing(true);
     log('info', 'AI 正在分析并扩充评分细则...');
     try {
-      const res = await window.gradingExam.aiOptimizeCriteria({
+      const res = await window.starPaper.aiOptimizeCriteria({
         rawCriteria: `参考答案：${reference}\n题干：${stem}\n现有细则：${pointsText}`,
         fullScore,
       });
@@ -135,7 +135,7 @@ export function SinglePanel(): JSX.Element {
 
   /* ------------------------------------------------------- P4-1 上传解析 */
   async function pickAndParse(): Promise<void> {
-    const picked = await window.gradingExam.pickFile({
+    const picked = await window.starPaper.pickFile({
       filters: [{ name: '试卷文件', extensions: ['docx', 'pdf', 'txt', 'md', 'markdown'] }],
     });
     if (picked.canceled || picked.paths.length === 0) return;
@@ -143,7 +143,7 @@ export function SinglePanel(): JSX.Element {
     setParsing(true);
     setError(null);
     try {
-      const r = await window.gradingExam.parseFile(picked.paths[0]);
+      const r = await window.starPaper.parseFile(picked.paths[0]);
       setParsed(r);
       if (!r.ok) {
         // 失败原因直接展示；不同的 code 后续可给不同的操作建议
@@ -169,7 +169,7 @@ export function SinglePanel(): JSX.Element {
     setBusy(true);
     setError(null);
     try {
-      const r: AICallResult = await window.gradingExam.aiParsePaper({ rawText: text });
+      const r: AICallResult = await window.starPaper.aiParsePaper({ rawText: text });
       if (!r.ok) {
         setError(r.diag.rawSnippet ?? r.diag.errorCode ?? 'AI 拆题失败，请查看日志了解原因。');
         log('error', 'AI 拆题失败');
@@ -229,7 +229,7 @@ export function SinglePanel(): JSX.Element {
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean);
-      const r = await window.gradingExam.compareObjective({
+      const r = await window.starPaper.compareObjective({
         student: answerText,
         expected: objectiveAnswer,
         ...(acceptable.length ? { acceptable } : {}),
@@ -262,7 +262,7 @@ export function SinglePanel(): JSX.Element {
     setError(null);
     setObjective(null);
     try {
-      const r = await window.gradingExam.aiGrade({
+      const r = await window.starPaper.aiGrade({
         question: {
           stem,
           fullScore,

@@ -261,7 +261,7 @@ export function statsWarnings(st: PaperReport['stats']): string[] {
 export async function exportExcel(report: PaperReport, outPath: string): Promise<string> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Grading_exam';
+  wb.creator = 'StarPaper';
   wb.created = new Date(report.generatedAt);
 
   const rows = buildWorkbookRows(report);

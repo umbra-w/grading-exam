@@ -1,4 +1,4 @@
-# Grading_exam 开发计划与进度
+# StarPaper 开发计划与进度
 
 > 2026-12-22 · Rust + egui 重构任务。旧 Electron 版（`src/`、`package.json`、`tests/`）保留作行为参照，本轮未改动。
 
@@ -19,9 +19,9 @@
 验证命令与输出：
 
 ```text
-cd D:\_workspace_\repos\grading-exam\rust
+cd D:\_workspace_\repos\starpaper\rust
 cargo test --lib   -> 630 passed; 0 failed; 0 ignored
-cargo build --release -> Finished; grading-exam.exe = 13.82 MB
+cargo build --release -> Finished; starpaper.exe = 13.82 MB
 ```
 
 ## 2026-12-22 第 24 轮：v0.3.0 发布整理
@@ -48,7 +48,7 @@ cargo build --release -> Finished; grading-exam.exe = 13.82 MB
 | 移植坐标逻辑、提交闸门、单份填分重试 | DONE | 有测试，但闸门尚未接入流程 |
 | 把五道提交闸门接入浏览器阅卷的实际流程 | DONE | `ui/panels/browser.rs`：卷面内容指纹上锁与前后复核、`elementFromPoint` 预检、失焦后回读、先写 `submitWal` 落盘再点击、两次采样确认换卷；`UNKNOWN_HALT` 写盘且重启后保持，页面顶部红色警示条可人工放行；`browser_flow` 实测通过 |
 | 操作间隔（节流）真正生效 | DONE | `schedule` / `execute_deferred` 让每一步至少间隔 `throttle_ms`（固定间隔，无随机抖动） |
-| 端到端测试 `tests/browser_e2e.rs` 与完整流程测试 `tests/browser_flow.rs` | DONE | 均在无头 Edge 上实跑通过；`services/cdp.rs::launch_browser` 支持 `GRADING_EXAM_BROWSER_HEADLESS=1` |
+| 端到端测试 `tests/browser_e2e.rs` 与完整流程测试 `tests/browser_flow.rs` | DONE | 均在无头 Edge 上实跑通过；`services/cdp.rs::launch_browser` 支持 `STARPAPER_BROWSER_HEADLESS=1` |
 | 移植连续阅卷主状态机 `auto_orchestrator.rs` | TODO | 现为空占位；当前用自建驱动状态机，原版细节未对照补齐 |
 | 页面改版检测（picker、locator、平台预设、页面探测、适配包） | TODO | 现为空占位；不属于已接入的五道闸门 |
 | 补测试：selector 的迷你 DOM 夹具、quality、autoloop | TODO | |

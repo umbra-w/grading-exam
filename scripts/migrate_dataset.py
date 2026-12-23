@@ -155,7 +155,7 @@ def main() -> int:
     if args.csv:
         path = Path(args.csv)
     else:
-        path = Path(__file__).resolve().parent.parent.parent / "Grading_exam_research" / "标注模板_测试集.csv"
+        path = Path(__file__).resolve().parent.parent.parent / "StarPaper_research" / "标注模板_测试集.csv"
 
     if not path.exists():
         print(f"[FATAL] 找不到文件: {path}", file=sys.stderr)

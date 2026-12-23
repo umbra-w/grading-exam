@@ -1,7 +1,7 @@
-# Grading_exam（Rust 版）交接说明
+# StarPaper（Rust 版）交接说明
 
 > 写给下一位接手的开发者或 AI。读完这一页应该能直接开工：知道东西在哪、怎么跑、哪些是真的做完了、哪些还没有。
-> 仓库：`D:\_workspace_\repos\grading-exam`，Rust 代码在 `rust/`。最近一次提交见 `git log`。
+> 仓库：`D:\_workspace_\repos\starpaper`，Rust 代码在 `rust/`。最近一次提交见 `git log`。
 
 ## 1. 这是什么
 
@@ -10,13 +10,13 @@
 
 - 原版是 Electron + React + TypeScript（`src/`、`tests/`、`package.json`），**保留作行为参照，不要删**。
 - 新版是 Rust：业务逻辑在 `rust/src/core` 与 `rust/src/services`，界面用 Slint（`rust/ui/*.slint` + `rust/src/ui_slint/`）。
-- 旧版 egui 界面仍在（`rust/src/ui/`），运行 `grading-exam.exe --egui` 可打开，作为回退。
+- 旧版 egui 界面仍在（`rust/src/ui/`），运行 `starpaper.exe --egui` 可打开，作为回退。
 
 ## 2. 怎么构建、运行、验证
 
 ```powershell
-cd D:\_workspace_\repos\grading-exam\rust
-cargo build --release                                   # 产物 target\release\grading-exam.exe（约 25 MB）
+cd D:\_workspace_\repos\starpaper\rust
+cargo build --release                                   # 产物 target\release\starpaper.exe（约 25 MB）
 cargo run                                               # 直接运行新界面
 cargo test --lib                                        # 单元测试（当前 668 项）
 cargo test --test workflows                             # 全流程集成测试，不联网（当前 7 项）
@@ -26,10 +26,10 @@ cargo test --test cdp_live                              # 真实浏览器冒烟�
 - 工具链是默认的 `stable-x86_64-pc-windows-gnu`，**不要切到 msvc**（本机没有 `link.exe`）。
 - 依赖走 rsproxy 镜像，联网时用代理 `http://127.0.0.1:7897`。
 - `target/` 会涨到 10 GB 以上。D 盘紧张时可以删 `target\debug`，不影响 release 产物。
-- 截图：`pwsh -NoProfile -File D:\_workspace_\work_dir\grading-exam-ui-review\capture-variant.ps1 -Style indigo -Theme light -Out <目录>`。
+- 截图：`pwsh -NoProfile -File D:\_workspace_\work_dir\starpaper-ui-review\capture-variant.ps1 -Style indigo -Theme light -Out <目录>`。
   桌面锁屏时也能截。偶尔会截到全黑的一帧，那是截图时机问题，重截即可。
-- 深链到某个面板：设置环境变量 `GRADING_EXAM_START_PAGE=<sheet|paper|exam|browser|single|review|analysis|settings>`。
-- 数据目录：默认 `%APPDATA%\grading-exam\grading-exam.json`；用 `GRADING_EXAM_DATA_DIR` 指定到别处（测试时用）。
+- 深链到某个面板：设置环境变量 `STARPAPER_START_PAGE=<sheet|paper|exam|browser|single|review|analysis|settings>`。
+- 数据目录：默认 `%APPDATA%\starpaper\starpaper.json`；用 `STARPAPER_DATA_DIR` 指定到别处（测试时用）。
 
 ## 3. 代码地图
 
@@ -97,16 +97,16 @@ rust/
 | 1 卷面内容锁 | `content_token` + `guard.arm_paper` | 每份卷用题目截图的像素指纹上锁（不是 URL）；AI 评分后、填分前重截一张比对，不一致 (`PAPER_SWAPPED_BEFORE_FILL`) 就停下；提交前再比一次 (`PAPER_SWAPPED_BEFORE_SUBMIT`)，不一致阻止提交 |
 | 2 填分前预检 | `services/browser.rs::probe_point_js` + `can_click_score_input` | 用 `elementFromPoint` 确认中心点是输入框而不是提交按钮；命中提交按钮 (`MISCLICK_WOULD_HIT_SUBMIT`) 或不是输入框都会被拦下 |
 | 3 失焦后回读 | `blur_readback_js` + `verify_filled_value` | 填分后先校验 `Input.insertText` 的即时回读，再让输入框失焦（触发框架结算）并按选择器（坐标模式按坐标）重新读一次，只有一致才算过 |
-| 4 预写账本 | `authorize_submit_click` → `db.submit_wal` → `app.persist()` → 点击 | 回读一致、按钮可用、卷面未变后，先把卷面指纹写进 `grading-exam.json` 的 `submitWAL`（`submitWal`）再点击；同一指纹永不再授权。启动时从文件恢复账本与停机标志 |
+| 4 预写账本 | `authorize_submit_click` → `db.submit_wal` → `app.persist()` → 点击 | 回读一致、按钮可用、卷面未变后，先把卷面指纹写进 `starpaper.json` 的 `submitWAL`（`submitWal`）再点击；同一指纹永不再授权。启动时从文件恢复账本与停机标志 |
 | 5 换卷确认 | `handle_next_sample` + `settle_after_submit` + `check_next_paper_stable` | 点击提交后每隔约半秒截一次题目区域，连续两次采样一致且指纹是新卷才确认成功并继续下一份；超时（`next_timeout_ms`）或页面还是旧卷 → 进入 `UNKNOWN_HALT`，**不重试** |
 
-- 停机后状态写入 `grading-exam.json` 的 `guardHalted`，重启后仍是停机状态；只能由人确认平台状态后点页面顶部红色警示条里的「人工确认后放行」。放行后账本仍保留，同一份卷面再尝试会被 `ALREADY_DISPATCHED_IN_WAL` 拒绝。
+- 停机后状态写入 `starpaper.json` 的 `guardHalted`，重启后仍是停机状态；只能由人确认平台状态后点页面顶部红色警示条里的「人工确认后放行」。放行后账本仍保留，同一份卷面再尝试会被 `ALREADY_DISPATCHED_IN_WAL` 拒绝。
 - 操作间隔已真正生效：`ui/panels/browser.rs` 的 `schedule` / `execute_deferred` 让 `throttle_ms` 的每一步（核对截图、预检、填分、提交核对、按钮查询、点击、换卷采样）至少间隔这么久（`execute_deferred` 里更新时间戳）。注意：这里是固定间隔，没有使用 `geometry::throttled_delay` 的随机抖动。
 - 手动「填入分数输入框」也走同一套闸门（先截图给当前卷上锁 → 预检 → 填分 → 失焦回读）；未完成填分与回读校验时「提交…」不可用，直接调用也会被 `request_submit` 拒绝。
 - 真实浏览器测试：
   - `tests/browser_e2e.rs`：在无头 Edge 上打开 `tests/fixtures/fake-platform.html`，验证预检脚本对输入框/提交按钮/图片的识别、`Input.insertText` 后失焦回读一致、按钮状态脚本、闸门授权与真实点击提交后平台状态为「已提交：8」。
   - `tests/browser_flow.rs`：用本地模拟 AI 服务 + 真实 `GradingApp` 状态机 + 无头 Edge 跑完整流程（自动模式）：上锁 → 评分 → 核对 → 预检 → 填分 → 失焦回读 → 提交前核对 → 查按钮 → 写账本 → 点击提交 → 页面没换卷 → 停机写盘 → 人工放行 → 同一卷再次尝试被账本拒绝。当前 1 项通过。
-  - 两个测试只在 `GRADING_EXAM_BROWSER_HEADLESS=1` 时让 `services/cdp.rs::launch_browser` 追加无头参数；`browser_flow.rs` 自己设置了这个环境变量。
+  - 两个测试只在 `STARPAPER_BROWSER_HEADLESS=1` 时让 `services/cdp.rs::launch_browser` 追加无头参数；`browser_flow.rs` 自己设置了这个环境变量。
 
 还没做的，按顺序：
 1. **移植连续阅卷主状态机** `core/auto_orchestrator.rs`（现在还是空文件）。当前驱动状态机是 `ui/panels/browser.rs` 里的流程，没有用原版 775 行的状态机：原版里的各类跳过原因、每份计数、失败隔离与续跑的细节还没有对照补齐。移植后用它替换/约束现有流程。

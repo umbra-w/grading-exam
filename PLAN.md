@@ -1,4 +1,4 @@
-# PLAN — Grading_exam 落地计划 v2.0
+# PLAN — StarPaper 落地计划 v2.0
 
 > 上游：[SPEC.md](SPEC.md)（做什么）、[ARCH.md](ARCH.md)（怎么分层）。
 > 输入：《YJAI 调研报告》v1.0 第十二章「对后续文档的输入」、`标注模板_测试集.csv`。
@@ -59,7 +59,7 @@ P7 打包与发布 ──────────┘
 | P0-2 契约冻结 | `src/shared/types.ts` | `tsc --noEmit` 通过 |
 | P0-3 持久化 | `src/main/store.ts` | 重启后读回 |
 | P0-4 IPC 骨架 | `src/preload/index.ts` | 渲染层调通 `ping` |
-| P0-5 任务目录 | 全部文件只在 `_agent_workspace/Grading_exam` 内 | 无旁路写入 |
+| P0-5 任务目录 | 全部文件只在 `_agent_workspace/StarPaper` 内 | 无旁路写入 |
 | **P0-6 评测字段契约** | `types.ts` 增加 `SampleRecord` / `EvalRunRecord` / `Confidence` | 与 `标注模板_测试集.csv` 列名逐一对应（见 §5.2） |
 
 ### Phase 1 · AI 层（1 天）

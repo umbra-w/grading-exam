@@ -95,7 +95,7 @@ fail = []
 # ── 1. 必须存在：应用自身代码
 #      preload 必须是 .cjs：打包后的 package.json 带 "type": "module"，
 #      名为 .js 的 CJS 产物会被 Node 当 ESM 解析，抛 require is not defined
-#      → window.gradingExam 不存在 → 渲染层白屏（2026-10-26 实测的真因）
+#      → window.starPaper 不存在 → 渲染层白屏（2026-10-26 实测的真因）
 # 主进程产物是 .cjs（package.json 是 type:module，.js 会被当 ESM 解析），
 # 校验清单必须跟着构建配置走，否则会一直报'缺少应用文件'。
 for f in ['out/main/index.cjs', 'out/preload/index.cjs', 'out/preload/viewer.cjs',

@@ -1,4 +1,4 @@
-# STATUS — Grading_exam 进度与环境须知
+# STATUS — StarPaper 进度与环境须知
 
 > 配套文档：[SPEC.md](SPEC.md)（做什么）、[ARCH.md](ARCH.md)（怎么分层）、[PLAN.md](PLAN.md)（v2.0 执行计划）、[CONTRACT.md](CONTRACT.md)（契约冻结）、[BLOCKERS.md](BLOCKERS.md)（阻塞与裁定）
 > 最近更新：2026-10-26 (Phase A/B/C 完成 & Release v0.1.0 产出)
@@ -84,14 +84,14 @@ WebFrameMain 只有 `frameToken`（另一种编号）。查类型定义后改用
 
 | 手抄的副本 | 漂移后果 |
 |---|---|
-| `renderer/env.d.ts` 的 `GradingExamBridge` | 手抄 14 个方法、返回类型写 `unknown`，**字段名写错在渲染层完全不报错** |
+| `renderer/env.d.ts` 的 `StarPaperBridge` | 手抄 14 个方法、返回类型写 `unknown`，**字段名写错在渲染层完全不报错** |
 | `preview/preview-api.js` 假桥 | 漏 `onBrowserClosed` → 预览崩；`pickerState` 漏 4 字段 → 面板显示假的窗口状态 |
 | TSX 里的样式类 | CSS 未定义时不报错，元素静默回退成浏览器默认样式 |
 | 契约里声明的 IPC 通道 | 事件声明了、订阅了，主进程却从不发送 |
 | **拾取上报的形状** | 页面侧与主进程各写一份，不一致 → **全部拾取被丢弃** |
 
 共同点：**都不会报错**。处置统一为一件事——**把副本消掉或把它钉死**：
-`GradingExamApi = Omit<typeof api, 'invoke'>`（消掉）、
+`StarPaperApi = Omit<typeof api, 'invoke'>`（消掉）、
 `preview-parity.test.ts` / `pick-protocol.test.ts`（钉死）、
 `verify_ui.py` 的样式类存在性检查（钉死）、
 `check_ipc.py` 的幻影事件检测（钉死）。
@@ -383,7 +383,7 @@ pnpm ui:verify     # 打包 → 起服务 → 逐面板截图 → 断言 → 对
 ## 2. 已验证命令
 
 ```powershell
-cd C:\Users\admin\Desktop\_agent_workspace\Grading_exam
+cd C:\Users\admin\Desktop\_agent_workspace\StarPaper
 
 pnpm typecheck                 # 双 project 类型检查，两侧 exit=0
 pnpm build                     # electron-vite 三端构建
@@ -471,7 +471,7 @@ pnpm verify:all                # typecheck + test + ipc:check + 数据 + 冻结 
 | # | 待确认事项 | 若不成立的处置 |
 |---|---|---|
 | 1 | `Page.createIsolatedWorld` 里能否读到页面 DOM | 改为不传 worldName，用主世界上下文 |
-| 2 | `Runtime.evaluate` 在主世界能否调到 `__gradingExamViewer.__gradingExamPageStartPick` | 改用 ipcRenderer 到具体 frame 下发 |
+| 2 | `Runtime.evaluate` 在主世界能否调到 `__starPaperViewer.__starPaperPageStartPick` | 改用 ipcRenderer 到具体 frame 下发 |
 | 3 | `captureBeyondViewport: false` 下 `clip` 的坐标语义 | 降级为整页截图后本地裁剪 |
 | 4 | 嵌套 iframe 的 `readIframeRect` 取到的偏移是否正确 | 用 `parent-iframe.html` 夹具页逐层对数 |
 | 5 | `webContents.debugger.attach` 在已附加时的异常文案 | 已有 `isAttached()` 兜底，确认即可 |
@@ -522,8 +522,8 @@ pnpm verify:all                # typecheck + test + ipc:check + 数据 + 冻结 
 所有文件限定在：
 
 ```
-C:\Users\admin\Desktop\_agent_workspace\Grading_exam\           ← 产品轨
-C:\Users\admin\Desktop\_agent_workspace\Grading_exam_research\ ← 评测轨（调研与数据集）
+C:\Users\admin\Desktop\_agent_workspace\StarPaper\           ← 产品轨
+C:\Users\admin\Desktop\_agent_workspace\StarPaper_research\ ← 评测轨（调研与数据集）
 ```
 
 - 不得在 `_agent_workspace` 根目录或 Desktop 下直接创建文件；

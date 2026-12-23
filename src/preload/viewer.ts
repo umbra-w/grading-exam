@@ -57,7 +57,7 @@ import { primarySelector, selectorCandidates } from '../shared/locator';
 function ensureOverlay(): HTMLElement {
   if (overlay && document.documentElement.contains(overlay)) return overlay;
   const div = document.createElement('div');
-  div.setAttribute('data-grading-exam-overlay', '1');
+  div.setAttribute('data-starpaper-overlay', '1');
   Object.assign(div.style, {
     position: 'fixed',
     pointerEvents: 'none',
@@ -117,7 +117,7 @@ function flashPicked(el: Element): void {
 function onMove(e: MouseEvent): void {
   if (!pickingKind) return;
   const el = document.elementFromPoint(e.clientX, e.clientY);
-  if (el && !el.hasAttribute('data-grading-exam-overlay')) moveOverlay(el);
+  if (el && !el.hasAttribute('data-starpaper-overlay')) moveOverlay(el);
 }
 
 function onClick(e: MouseEvent): void {
@@ -130,7 +130,7 @@ function onClick(e: MouseEvent): void {
   // 拾取时隐藏自己的浮层，否则 elementFromPoint 会命中浮层
   hideOverlay();
   const el = document.elementFromPoint(e.clientX, e.clientY);
-  if (!el || el.hasAttribute('data-grading-exam-overlay')) return;
+  if (!el || el.hasAttribute('data-starpaper-overlay')) return;
 
   const r = el.getBoundingClientRect();
   // 生成按韧性排序的候选列表（Playwright 官方优先级）。
@@ -227,7 +227,7 @@ ipcRenderer.on('page:readValue', (e, selector: string) => {
 });
 
 // 供主进程在无 DOM 选择器时直接用坐标取元素（Canvas 平台的诊断用）
-contextBridge.exposeInMainWorld('__gradingExamViewer', {
+contextBridge.exposeInMainWorld('__starPaperViewer', {
   buildSelector,
   elementFromPoint: (x: number, y: number): { tag: string; selector: string } | null => {
     const el = document.elementFromPoint(x, y);
@@ -242,26 +242,26 @@ contextBridge.exposeInMainWorld('__gradingExamViewer', {
   // 本对象由 contextBridge 暴露，落在**主世界**，因此 Runtime.evaluate 可直接调用；
   // 同时下面的 ipcRenderer.on 监听保持不变。两套并存，任一条通即可工作——
   // 首次真机运行只需确认其中一条，不必改设计。
-  __gradingExamPageStartPick: (kind: PickKind): boolean => {
+  __starPaperPageStartPick: (kind: PickKind): boolean => {
     startPick(kind);
     return true;
   },
-  __gradingExamPageStopPick: (): boolean => {
+  __starPaperPageStopPick: (): boolean => {
     stopPick();
     return true;
   },
   /** 供主进程读取页内状态做诊断 */
-  __gradingExamDebugState: (): { picking: PickKind | null } => ({ picking: pickingKind }),
+  __starPaperDebugState: (): { picking: PickKind | null } => ({ picking: pickingKind }),
 });
 
 // 把上面两个函数也挂成裸全局，兼容「不经过 contextBridge 直接调全局」的下发方式。
 // 注意：裸全局挂在主世界还是隔离世界取决于执行上下文，故仅作为兜底。
 try {
-  (window as unknown as Record<string, unknown>)['__gradingExamPageStartPick'] = (kind: PickKind): boolean => {
+  (window as unknown as Record<string, unknown>)['__starPaperPageStartPick'] = (kind: PickKind): boolean => {
     startPick(kind);
     return true;
   };
-  (window as unknown as Record<string, unknown>)['__gradingExamPageStopPick'] = (): boolean => {
+  (window as unknown as Record<string, unknown>)['__starPaperPageStopPick'] = (): boolean => {
     stopPick();
     return true;
   };

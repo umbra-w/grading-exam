@@ -63,7 +63,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
         // ───────────────────────────── AI 服务
         widgets::card(ui, &p, |ui| {
             widgets::card_title(ui, &p, "AI 服务");
-            widgets::hint(ui, &p, "密钥仅保存在本机（grading-exam.json），不上传任何服务器。软件本身无后端。");
+            widgets::hint(ui, &p, "密钥仅保存在本机（starpaper.json），不上传任何服务器。软件本身无后端。");
             ui.add_space(10.0);
 
             // grid2: 供应商预设 / 模型名称

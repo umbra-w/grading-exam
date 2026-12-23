@@ -338,7 +338,7 @@ arbitration_reason = "A 未给单位分，B 给分，经仲裁单位缺失扣 0.
 | 3 | electron-store 12 是 ESM-only 且被 externalize | CJS 产物里 `require("electron-store").default` 不是构造器，whenReady 后立刻抛错 | `externalizeDepsPlugin({ exclude: ['electron-store'] })`，把它打进 bundle 交给 rollup 处理互操作 |
 
 验证证据（2026-12-06）：`startup-diag4.log` 完整记录到 ready-to-show；CDP 截图
-`work_dir/grading-exam-hardening/ui-shot.png` 显示主界面正常渲染（侧边栏 + 浏览器阅卷面板 + 状态栏）。
+`work_dir/starpaper-hardening/ui-shot.png` 显示主界面正常渲染（侧边栏 + 浏览器阅卷面板 + 状态栏）。
 
 **对"未验证"项的影响**：渲染层视觉/交互、CDP 拾取、`scripts/smoke-main.cjs`
 现在**可以真机验证**了。仍需人工推进的只剩真实阅卷平台账号与教师标注数据。

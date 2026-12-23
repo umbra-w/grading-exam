@@ -102,7 +102,7 @@ logStartup(`启动日志文件 = ${startupLogFile}`);
 logStartup(`argv=${JSON.stringify(process.argv)}`);
 logStartup(
   `PORTABLE_EXECUTABLE_DIR=${process.env['PORTABLE_EXECUTABLE_DIR'] ?? '(未设置)'} ` +
-    `GRADING_EXAM_DATA_DIR=${process.env['GRADING_EXAM_DATA_DIR'] ?? '(未设置)'}`,
+    `STARPAPER_DATA_DIR=${process.env['STARPAPER_DATA_DIR'] ?? '(未设置)'}`,
 );
 
 process.on('uncaughtException', (e) => {
@@ -227,7 +227,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    title: 'Grading_exam · AI 阅卷助手',
+    title: 'StarPaper · AI 阅卷助手',
     backgroundColor: '#f4f5f7',
     webPreferences: {
       preload: join(__dirname_, '../preload/index.cjs'),
@@ -1181,7 +1181,7 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow = createMainWindow();
     logStartup(`主窗口已创建（isDestroyed=${mainWindow.isDestroyed()}）`);
 
-    pushLog('info', `Grading_exam v${app.getVersion()} 启动`);
+    pushLog('info', `StarPaper v${app.getVersion()} 启动`);
     pushLog('info', `Electron ${process.versions.electron} / Chrome ${process.versions.chrome} / Node ${process.versions.node}`);
     pushLog('info', `配置存放于 ${getStorePath()}`);
     // 便携版必须告诉用户数据在哪：整个目录拷走即可带走全部数据。

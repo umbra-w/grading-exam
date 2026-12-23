@@ -1,4 +1,4 @@
-# Grading_exam 发布说明 (Release Notes)
+# StarPaper 发布说明 (Release Notes)
 
 **版本号**: v0.1.0-preview (技术原型版)  
 **更新时间**: 2026-10-27  
@@ -13,8 +13,8 @@
 
 | 文件名 | 体积 | SHA-256 校验和 | 说明 |
 |---|---|---|---|
-| **`Grading_exam-0.1.0-便携版.exe`** | 109.64 MB | `5E8363F3B427F0A43202E5A0E13C05D3D53CC9EAFA6B8D2FE5815E9BA553EF67` | 单文件，数据自动保存在同级 `data/` 目录 |
-| **`Grading_exam-0.1.0-免安装.zip`** | 176.69 MB | `6BE12813BBD0F66D67CAD1C3B6DCF2987C2A8DCEC317D82EB0864B97967F190C` | 解压至任意目录，双击 `Grading_exam.exe` 启动 |
+| **`StarPaper-0.1.0-便携版.exe`** | 109.64 MB | `5E8363F3B427F0A43202E5A0E13C05D3D53CC9EAFA6B8D2FE5815E9BA553EF67` | 单文件，数据自动保存在同级 `data/` 目录 |
+| **`StarPaper-0.1.0-免安装.zip`** | 176.69 MB | `6BE12813BBD0F66D67CAD1C3B6DCF2987C2A8DCEC317D82EB0864B97967F190C` | 解压至任意目录，双击 `StarPaper.exe` 启动 |
 
 *注：未购买商业数字签名证书，Windows SmartScreen 可能会提示"未知发布者"，点击"更多信息" → "仍要运行"即可。*
 

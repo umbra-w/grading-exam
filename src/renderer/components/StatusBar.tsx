@@ -29,11 +29,11 @@ export function StatusBar(): JSX.Element {
     let alive = true;
 
     void (async () => {
-      const st = await window.gradingExam.pickerState();
+      const st = await window.starPaper.pickerState();
       if (alive) setPicks(st.picks ?? {});
     })();
 
-    const off = window.gradingExam.onPick((r) => {
+    const off = window.starPaper.onPick((r) => {
       setPicks((prev) => ({ ...prev, [r.kind]: r }));
     });
 
@@ -140,7 +140,7 @@ export function StatusBar(): JSX.Element {
         className="btn btn-secondary"
         style={{ padding: '1px 6px', fontSize: 11, marginLeft: 4 }}
         onClick={() => {
-          void window.gradingExam.windowCompact(true);
+          void window.starPaper.windowCompact(true);
         }}
         title="缩小为屏幕边缘悬浮条模式，不遮挡浏览器阅卷网页"
       >

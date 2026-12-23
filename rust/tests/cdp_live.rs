@@ -22,8 +22,8 @@
 //!
 //! 用 `cargo test --test cdp_live -- --nocapture` 查看每一步的真实结果。
 
-use grading_exam::model::BrowserKernel;
-use grading_exam::services::cdp::{self, CdpClient};
+use starpaper::model::BrowserKernel;
+use starpaper::services::cdp::{self, CdpClient};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};

@@ -1,17 +1,17 @@
-//! 本地持久化：数据目录决策、`grading-exam.json` 读写、设置合并与用量累计。
+//! 本地持久化：数据目录决策、`starpaper.json` 读写、设置合并与用量累计。
 //!
 //! 数据目录优先级沿用 Electron 版（`src/main/store-path.ts`）：
-//! 1. `GRADING_EXAM_DATA_DIR` —— 显式指定；
+//! 1. `STARPAPER_DATA_DIR` —— 显式指定；
 //! 2. `PORTABLE_EXECUTABLE_DIR` —— 便携模式，落在 `<便携目录>/data`；
-//! 3. 否则 `%APPDATA%/grading-exam`（本机用户数据目录）。
+//! 3. 否则 `%APPDATA%/starpaper`（本机用户数据目录）。
 
 use crate::model::*;
 use std::path::{Path, PathBuf};
 
-pub const ENV_DATA_DIR: &str = "GRADING_EXAM_DATA_DIR";
+pub const ENV_DATA_DIR: &str = "STARPAPER_DATA_DIR";
 pub const ENV_PORTABLE_DIR: &str = "PORTABLE_EXECUTABLE_DIR";
 pub const DEFAULT_DATA_SUBDIR: &str = "data";
-pub const DB_FILE_NAME: &str = "grading-exam.json";
+pub const DB_FILE_NAME: &str = "starpaper.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreSource {
@@ -30,9 +30,9 @@ impl StoreSource {
     }
     pub fn describe(self) -> &'static str {
         match self {
-            StoreSource::Explicit => "由环境变量 GRADING_EXAM_DATA_DIR 显式指定",
+            StoreSource::Explicit => "由环境变量 STARPAPER_DATA_DIR 显式指定",
             StoreSource::Portable => "便携模式：数据随程序目录走",
-            StoreSource::Default => "默认用户数据目录（%APPDATA%/grading-exam）",
+            StoreSource::Default => "默认用户数据目录（%APPDATA%/starpaper）",
         }
     }
 }
@@ -55,7 +55,7 @@ pub fn resolve_data_dir_from(
             StoreSource::Portable,
         ));
     }
-    default_base.map(|b| (b.join("grading-exam"), StoreSource::Default))
+    default_base.map(|b| (b.join("starpaper"), StoreSource::Default))
 }
 
 /// 读取运行时环境变量决定数据目录。AppData 不可得时退回当前目录下 `data`。
@@ -102,7 +102,7 @@ pub fn load_db(dir: &Path) -> (PersistedDb, Vec<String>) {
         Ok(text) => match serde_json::from_str::<PersistedDb>(&text) {
             Ok(db) => db,
             Err(e) => {
-                let backup = dir.join(format!("grading-exam.corrupt-{}.bak", now_ms()));
+                let backup = dir.join(format!("starpaper.corrupt-{}.bak", now_ms()));
                 let moved = std::fs::rename(&path, &backup);
                 notices.push(format!(
                     "配置文件解析失败（{e}）。原文件{}，本次使用默认设置。",
@@ -129,7 +129,7 @@ pub fn load_db(dir: &Path) -> (PersistedDb, Vec<String>) {
 pub fn save_db(db: &PersistedDb, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     let path = db_file(dir);
-    let tmp = dir.join(format!("grading-exam.json.tmp-{}", std::process::id()));
+    let tmp = dir.join(format!("starpaper.json.tmp-{}", std::process::id()));
     let text = serde_json::to_string_pretty(db).map_err(|e| format!("序列化配置失败：{e}"))?;
     std::fs::write(&tmp, text).map_err(|e| format!("写入配置失败：{e}"))?;
     // Windows 上 rename 目标已存在会失败：先删旧文件再改名。
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn default_dir() {
         let (dir, src) = resolve_data_dir_from(Some("  "), None, Some(Path::new("C:/appdata"))).unwrap();
-        assert_eq!(dir, PathBuf::from("C:/appdata/grading-exam"));
+        assert_eq!(dir, PathBuf::from("C:/appdata/starpaper"));
         assert_eq!(src, StoreSource::Default);
     }
 

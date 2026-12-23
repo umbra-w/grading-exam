@@ -1,4 +1,4 @@
-# ARCH — Grading_exam 架构
+# ARCH — StarPaper 架构
 
 > 本文描述**当前代码的真实结构**。规划中的模块标 ⚠ 未实现/未验证。
 > 最后核对：见 `package.json` 版本与 `src/` 实际文件树。

@@ -166,7 +166,7 @@ export class CdpSession {
    * 且与页面自身脚本互不干扰。
    *
    * ⚠ 未验证：隔离世界是**主世界之外**的上下文，viewer preload 注入的
-   * `window.__gradingExamViewer` 在哪个世界可见取决于 preload 的执行世界。
+   * `window.__starPaperViewer` 在哪个世界可见取决于 preload 的执行世界。
    * 首次真机运行必须先确认这一点——若在隔离世界里读不到 preload 的接口，
    * 就应改用 `Runtime.evaluate` 配合主世界上下文（不传 worldName）。
    */
@@ -176,7 +176,7 @@ export class CdpSession {
     if (isolatedWorld) {
       const world = (await this.send('Page.createIsolatedWorld', {
         frameId,
-        worldName: '__grading_exam__',
+        worldName: '__starpaper__',
         grantUniveralAccess: true,
       })) as { executionContextId: number };
       contextId = world.executionContextId;

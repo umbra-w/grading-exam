@@ -251,7 +251,7 @@ export function ExamPanel(): JSX.Element {
 
   async function refreshList(): Promise<ExamSummary[]> {
     try {
-      const list = await window.gradingExam.examList();
+      const list = await window.starPaper.examList();
       setSummaries(Array.isArray(list) ? list : []);
       return Array.isArray(list) ? list : [];
     } catch (e) {
@@ -263,7 +263,7 @@ export function ExamPanel(): JSX.Element {
   async function openTask(id: string): Promise<void> {
     setBusy(true);
     try {
-      const a = await window.gradingExam.examGet(id);
+      const a = await window.starPaper.examGet(id);
       if (!a) {
         say('err', `找不到任务：${id}`);
         return;
@@ -289,7 +289,7 @@ export function ExamPanel(): JSX.Element {
     const stamped: ExamArchive = { ...next, updatedAt: Date.now() };
     setArchive(stamped);
     try {
-      const r = await window.gradingExam.examSave(stamped);
+      const r = await window.starPaper.examSave(stamped);
       if (r.ok) {
         setDirty(false);
         say('ok', okText);
@@ -314,7 +314,7 @@ export function ExamPanel(): JSX.Element {
       const list = await refreshList();
       if (list.length > 0) await openTask(list[0]!.id);
     })();
-    void window.gradingExam
+    void window.starPaper
       .getSettings()
       .then((s) => {
         if (s?.general?.exportDir) setExportDir(s.general.exportDir);
@@ -331,7 +331,7 @@ export function ExamPanel(): JSX.Element {
       return;
     }
     let alive = true;
-    void window.gradingExam
+    void window.starPaper
       .paperAggregate({
         paperId: archive.exam.id,
         paperTitle: archive.exam.title,
@@ -388,7 +388,7 @@ export function ExamPanel(): JSX.Element {
     setBusy(true);
     try {
       const exam = buildYongzhou2024BioExam();
-      const existing = await window.gradingExam.examGet(exam.id);
+      const existing = await window.starPaper.examGet(exam.id);
       if (existing) {
         await refreshList();
         await openTask(exam.id);
@@ -396,7 +396,7 @@ export function ExamPanel(): JSX.Element {
         return;
       }
       const next: ExamArchive = { version: 1, exam, sheets: [], results: [], updatedAt: Date.now() };
-      const r = await window.gradingExam.examSave(next);
+      const r = await window.starPaper.examSave(next);
       if (!r.ok) {
         say('err', `创建任务失败：${r.error ?? '未知原因'}`);
         return;
@@ -449,7 +449,7 @@ export function ExamPanel(): JSX.Element {
       return;
     }
     const next: ExamArchive = { version: 1, exam, sheets: [], results: [], updatedAt: now };
-    const r = await window.gradingExam.examSave(next);
+    const r = await window.starPaper.examSave(next);
     if (!r.ok) {
       say('err', `创建任务失败：${r.error ?? '未知原因'}`);
       return;
@@ -470,7 +470,7 @@ export function ExamPanel(): JSX.Element {
 
   async function removeTask(id: string): Promise<void> {
     try {
-      const r = await window.gradingExam.examDelete(id);
+      const r = await window.starPaper.examDelete(id);
       if (!r.ok) {
         say('err', `删除失败：${r.error ?? '未知原因'}`);
         return;
@@ -632,7 +632,7 @@ export function ExamPanel(): JSX.Element {
     }
     if (report) return report;
     try {
-      const r = await window.gradingExam.paperAggregate({
+      const r = await window.starPaper.paperAggregate({
         paperId: archive.exam.id,
         paperTitle: archive.exam.title,
         results: archive.results,
@@ -652,7 +652,7 @@ export function ExamPanel(): JSX.Element {
 
   async function pickExportDir(): Promise<void> {
     try {
-      const r = await window.gradingExam.pickDir();
+      const r = await window.starPaper.pickDir();
       if (!r.canceled && r.path) setExportDir(r.path);
     } catch (e) {
       setExportMsg(`选择目录失败：${errText(e)}`);
@@ -670,8 +670,8 @@ export function ExamPanel(): JSX.Element {
       const outPath = joinPath(exportDir, `${safeFileName(archive.exam.title)}-${suffix}.${ext}`);
       const r =
         kind === 'excel'
-          ? await window.gradingExam.exportExcel({ report: rep, outPath })
-          : await window.gradingExam.exportMarkdown({ report: rep, outPath });
+          ? await window.starPaper.exportExcel({ report: rep, outPath })
+          : await window.starPaper.exportMarkdown({ report: rep, outPath });
       if (r.ok) {
         const pendingNote =
           totalPendingCells > 0

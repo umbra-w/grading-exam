@@ -24,8 +24,8 @@
  * 抽出纯函数的意义：以上判断全都能用 vitest 覆盖，不需要真的打包一遍。
  */
 
-/** 环境变量名。用 `GRADING_EXAM_` 前缀避免和系统变量撞名。 */
-export const ENV_DATA_DIR = 'GRADING_EXAM_DATA_DIR';
+/** 环境变量名。用 `STARPAPER_` 前缀避免和系统变量撞名。 */
+export const ENV_DATA_DIR = 'STARPAPER_DATA_DIR';
 export const ENV_PORTABLE_DIR = 'PORTABLE_EXECUTABLE_DIR';
 
 export interface ResolveStoreDirInput {
@@ -50,7 +50,7 @@ export const DEFAULT_DATA_SUBDIR = 'data';
  * 决定配置/记录落在哪个目录。
  *
  * 优先级：
- *   1. `GRADING_EXAM_DATA_DIR` —— 显式指定。便于测试、便于把数据集中到某个盘。
+ *   1. `STARPAPER_DATA_DIR` —— 显式指定。便于测试、便于把数据集中到某个盘。
  *   2. `PORTABLE_EXECUTABLE_DIR` —— 便携模式，数据放 exe 旁边。
  *   3. 都不满足 —— 返回 undefined，由 electron-store 用默认的 userData。
  *
@@ -93,6 +93,6 @@ export function describeStoreLocation(r: ResolveStoreDirResult): string {
     case 'portable':
       return `便携模式：数据保存在程序目录下（${r.cwd}），整个目录拷走即可带走全部数据`;
     default:
-      return '数据保存在系统用户数据目录（%APPDATA%\\grading-exam），不随程序目录移动';
+      return '数据保存在系统用户数据目录（%APPDATA%\\starpaper），不随程序目录移动';
   }
 }

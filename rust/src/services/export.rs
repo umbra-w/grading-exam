@@ -405,7 +405,7 @@ pub fn export_excel(report: &PaperReport, out_path: &Path) -> Result<PathBuf, St
     let st: &PaperStats = &report.stats;
 
     let mut workbook = Workbook::new();
-    let mut props = DocProperties::new().set_author("Grading_exam");
+    let mut props = DocProperties::new().set_author("StarPaper");
     if let Ok(dt) = ExcelDateTime::from_timestamp(report.generated_at / 1000) {
         props = props.set_creation_datetime(&dt);
     }
@@ -958,7 +958,7 @@ mod tests {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
             let mut path = std::env::temp_dir();
             path.push(format!(
-                "grading-exam-{}-{}-{}-{}",
+                "starpaper-{}-{}-{}-{}",
                 tag,
                 std::process::id(),
                 crate::model::now_ms(),

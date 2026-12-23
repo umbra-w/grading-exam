@@ -8,7 +8,7 @@
  *
  * 判据：
  *   - 窗口 loadURL/loadFile 成功（did-finish-load 触发）
- *   - 渲染层执行到 window.gradingExam 存在（证明 preload 桥接生效）
+ *   - 渲染层执行到 window.starPaper 存在（证明 preload 桥接生效）
  *   - 主进程 IPC 能应答（证明 ipcMain 注册成功）
  */
 const { app, BrowserWindow, ipcMain } = require('electron');
@@ -52,15 +52,15 @@ app.whenReady().then(async () => {
     await win.loadFile(path.join(ROOT, 'out', 'renderer', 'index.html'));
     check('渲染层加载', true, 'did-finish-load');
 
-    // preload 桥接：window.gradingExam 必须存在
+    // preload 桥接：window.starPaper 必须存在
     const hasBridge = await win.webContents.executeJavaScript(
-      'typeof window.gradingExam === "object" && window.gradingExam !== null',
+      'typeof window.starPaper === "object" && window.starPaper !== null',
     );
-    check('preload 桥接 window.gradingExam', hasBridge === true, String(hasBridge));
+    check('preload 桥接 window.starPaper', hasBridge === true, String(hasBridge));
 
     // 桥接暴露的方法数与类型
     const bridgeKeys = await win.webContents.executeJavaScript(
-      'Object.keys(window.gradingExam || {}).sort().join(",")',
+      'Object.keys(window.starPaper || {}).sort().join(",")',
     );
     check('桥接方法齐全', bridgeKeys.includes('getSettings') && bridgeKeys.includes('onLog'), bridgeKeys);
 
@@ -78,7 +78,7 @@ app.whenReady().then(async () => {
 
     // IPC 往返
     const pong = await win.webContents.executeJavaScript(
-      'window.gradingExam.getSettings().then(() => "ok").catch(e => "err:" + e.message)',
+      'window.starPaper.getSettings().then(() => "ok").catch(e => "err:" + e.message)',
     );
     check('IPC 调用 settings:get 可达', typeof pong === 'string', String(pong).slice(0, 80));
   } catch (err) {

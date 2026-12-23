@@ -46,7 +46,7 @@ export function AnalysisPanel(): JSX.Element {
     if (!report) return;
     setExporting(true);
     try {
-      const r = await window.gradingExam.exportMarkdown({
+      const r = await window.starPaper.exportMarkdown({
         report,
         outPath: `${report.paperTitle || '学情报告'}.md`,
       });

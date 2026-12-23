@@ -23,7 +23,7 @@ try {
  *   没有日志（pushLog 不写磁盘）、没有界面（React 抛错后是空白）。
  *   用户只能描述现象，开发者只能猜。所以：
  *     ① 全局错误 + 未处理 rejection 直接画到页面上
- *     ② window.gradingExam 缺失时立刻画错误，而不是等组件里 await 时静默炸
+ *     ② window.starPaper 缺失时立刻画错误，而不是等组件里 await 时静默炸
  *   这两条同时也是诚实纪律的要求：坏掉了就说坏掉了（AGENTS §1.2）。
  */
 let fatalShown = false;
@@ -57,12 +57,12 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 // ★ 预加载脚本没生效时，渲染层拿不到任何 IPC 能力。
-//   原先是等到 App 里的 `await window.gradingExam.*` 才炸（而且是个静默的、
+//   原先是等到 App 里的 `await window.starPaper.*` 才炸（而且是个静默的、
 //   被 async IIFE 吞掉的 rejection）。这里提前、明确地报出来。
-if (!window.gradingExam) {
+if (!window.starPaper) {
   renderFatal(
     '预加载脚本（preload）没有生效',
-    'window.gradingExam 不存在。\n' +
+    'window.starPaper 不存在。\n' +
       '这意味着 preload/index.cjs 没有加载成功，渲染层无法与主进程通信。\n' +
       '请查看数据目录下的 startup.log —— 主进程会记录 preload 加载错误。',
   );

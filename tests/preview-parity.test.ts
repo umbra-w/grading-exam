@@ -67,7 +67,7 @@ function extractPreloadApiKeys(src: string): string[] {
 }
 
 function extractPreviewApiKeys(src: string): string[] {
-  return topLevelKeys(sliceObjectBody(src, 'window.gradingExam = {'));
+  return topLevelKeys(sliceObjectBody(src, 'window.starPaper = {'));
 }
 
 describe('预览假桥与真实 preload 一致', () => {

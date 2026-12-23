@@ -24,20 +24,20 @@ import { describeStoreLocation, resolveStoreDirFromEnv } from '../src/main/store
 const CASES: Array<{ name: string; env: Record<string, string | undefined>; expectCwd: string | undefined; expectSource: string }> = [
   {
     name: '便携版：双击 exe（启动器会设 PORTABLE_EXECUTABLE_DIR）',
-    env: { PORTABLE_EXECUTABLE_DIR: 'D:/Apps/Grading_exam' },
-    expectCwd: 'D:/Apps/Grading_exam/data',
+    env: { PORTABLE_EXECUTABLE_DIR: 'D:/Apps/StarPaper' },
+    expectCwd: 'D:/Apps/StarPaper/data',
     expectSource: 'portable',
   },
   {
     name: '便携版：U 盘路径（带盘符空格）',
-    env: { PORTABLE_EXECUTABLE_DIR: 'E:/我的 U 盘/Grading_exam' },
-    expectCwd: 'E:/我的 U 盘/Grading_exam/data',
+    env: { PORTABLE_EXECUTABLE_DIR: 'E:/我的 U 盘/StarPaper' },
+    expectCwd: 'E:/我的 U 盘/StarPaper/data',
     expectSource: 'portable',
   },
   {
     name: '便携版：目录带尾部分隔符',
-    env: { PORTABLE_EXECUTABLE_DIR: 'D:/Apps/Grading_exam/' },
-    expectCwd: 'D:/Apps/Grading_exam/data',
+    env: { PORTABLE_EXECUTABLE_DIR: 'D:/Apps/StarPaper/' },
+    expectCwd: 'D:/Apps/StarPaper/data',
     expectSource: 'portable',
   },
   {
@@ -48,7 +48,7 @@ const CASES: Array<{ name: string; env: Record<string, string | undefined>; expe
   },
   {
     name: '显式指定优先于便携',
-    env: { PORTABLE_EXECUTABLE_DIR: 'D:/Apps/Grading_exam', GRADING_EXAM_DATA_DIR: 'F:/集中数据' },
+    env: { PORTABLE_EXECUTABLE_DIR: 'D:/Apps/StarPaper', STARPAPER_DATA_DIR: 'F:/集中数据' },
     expectCwd: 'F:/集中数据',
     expectSource: 'explicit',
   },
@@ -88,9 +88,9 @@ for (const c of CASES) {
 
 console.log('');
 console.log('  "数据在哪"必须能回答：');
-const portable = describeStoreLocation(resolveStoreDirFromEnv({ PORTABLE_EXECUTABLE_DIR: 'D:/Apps/Grading_exam' }));
-console.log(`    ${portable.includes('D:/Apps/Grading_exam/data') ? 'OK  ' : 'FAIL'} ${portable}`);
-if (!portable.includes('D:/Apps/Grading_exam/data')) failed++;
+const portable = describeStoreLocation(resolveStoreDirFromEnv({ PORTABLE_EXECUTABLE_DIR: 'D:/Apps/StarPaper' }));
+console.log(`    ${portable.includes('D:/Apps/StarPaper/data') ? 'OK  ' : 'FAIL'} ${portable}`);
+if (!portable.includes('D:/Apps/StarPaper/data')) failed++;
 
 const def = describeStoreLocation(resolveStoreDirFromEnv({}));
 console.log(`    ${def.includes('不随程序目录移动') ? 'OK  ' : 'FAIL'} ${def}`);

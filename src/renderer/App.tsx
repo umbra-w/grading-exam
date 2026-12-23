@@ -55,23 +55,23 @@ export function App(): JSX.Element {
 
     void (async () => {
       // ★ 这段必须整体 try/catch。
-      //   原来它是"裸"的 async IIFE：一旦 preload 没加载（window.gradingExam 为
+      //   原来它是"裸"的 async IIFE：一旦 preload 没加载（window.starPaper 为
       //   undefined）或某个 IPC handler 抛错，这里就变成一个**未处理的 rejection**
       //   —— React 不会做任何事，界面停在一片空白，用户只能看到窗口一闪。
       //   失败必须被说出来，这既是诊断需要，也是本项目的诚实纪律（AGENTS §1.2）。
       try {
         // 回放启动阶段的历史日志，再开始接收增量
-        const history = await window.gradingExam.getLogHistory();
-        const info = await window.gradingExam.getAppInfo();
+        const history = await window.starPaper.getLogHistory();
+        const info = await window.starPaper.getAppInfo();
         if (!alive) return;
 
         setLogs(history);
         setAppInfo(info);
 
-        disposers.push(window.gradingExam.onLog(appendLog));
-        disposers.push(window.gradingExam.onUsage(setUsage));
+        disposers.push(window.starPaper.onLog(appendLog));
+        disposers.push(window.starPaper.onUsage(setUsage));
 
-        const rec = await window.gradingExam.recoveryCheck();
+        const rec = await window.starPaper.recoveryCheck();
         if (rec.hasCrash && rec.session) {
           setRecoveryPrompt(rec.session);
         }
@@ -123,7 +123,7 @@ export function App(): JSX.Element {
     return (
       <MiniOverlay
         onRestore={() => {
-          void window.gradingExam.windowCompact(false);
+          void window.starPaper.windowCompact(false);
           setIsCompact(false);
         }}
         onNextPaper={() => {
@@ -198,7 +198,7 @@ export function App(): JSX.Element {
                     if (recoveryPrompt.activeTab) {
                       setPage(recoveryPrompt.activeTab as PageKey);
                     }
-                    void window.gradingExam.recoveryClear();
+                    void window.starPaper.recoveryClear();
                     setRecoveryPrompt(null);
                   }}
                 >
@@ -208,7 +208,7 @@ export function App(): JSX.Element {
                   className="btn btn-secondary"
                   style={{ padding: '2px 8px', fontSize: 12 }}
                   onClick={() => {
-                    void window.gradingExam.recoveryClear();
+                    void window.starPaper.recoveryClear();
                     setRecoveryPrompt(null);
                   }}
                 >

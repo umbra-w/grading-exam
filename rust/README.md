@@ -1,4 +1,4 @@
-# Grading_exam 开发与构建
+# StarPaper 开发与构建
 
 日常使用说明见 [项目 README](../README.md)。
 
@@ -15,7 +15,7 @@ cd rust
 cargo build --release
 ```
 
-产物：`rust\target\release\grading-exam.exe`。默认打开 Slint 界面，加 `--egui` 可打开旧界面。
+产物：`rust\target\release\starpaper.exe`。默认打开 Slint 界面，加 `--egui` 可打开旧界面。
 
 ## 测试
 
@@ -38,4 +38,4 @@ cargo test --test browser_flow
 - `src/ui_slint` 与 `ui/`：Slint 界面与主题
 - `tests/`：集成测试与本地测试页面
 
-生产配置保存在 `%APPDATA%\grading-exam\grading-exam.json`。
+生产配置保存在 `%APPDATA%\starpaper\starpaper.json`。

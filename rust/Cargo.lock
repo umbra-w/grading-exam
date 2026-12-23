@@ -2099,37 +2099,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grading-exam"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "directories",
- "eframe",
- "egui_extras",
- "image",
- "pdf-extract",
- "percent-encoding",
- "quick-xml 0.43.0",
- "regex",
- "reqwest",
- "rfd",
- "rust_xlsxwriter",
- "serde",
- "serde_json",
- "sha2",
- "slint",
- "slint-build",
- "thiserror 2.0.21",
- "tokio",
- "tungstenite",
- "url",
- "uuid",
- "zip",
-]
-
-[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5630,6 +5599,37 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "starpaper"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "directories",
+ "eframe",
+ "egui_extras",
+ "image",
+ "pdf-extract",
+ "percent-encoding",
+ "quick-xml 0.43.0",
+ "regex",
+ "reqwest",
+ "rfd",
+ "rust_xlsxwriter",
+ "serde",
+ "serde_json",
+ "sha2",
+ "slint",
+ "slint-build",
+ "thiserror 2.0.21",
+ "tokio",
+ "tungstenite",
+ "url",
+ "uuid",
+ "zip",
+]
 
 [[package]]
 name = "static_assertions"

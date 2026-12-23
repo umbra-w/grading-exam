@@ -33,37 +33,37 @@ describe('resolveStoreDir', () => {
   });
 
   it('便携模式下数据放在程序目录的子目录里，不和 exe 混在一起', () => {
-    const r = resolveStoreDir({ portableDir: 'D:/Apps/Grading_exam' });
+    const r = resolveStoreDir({ portableDir: 'D:/Apps/StarPaper' });
     expect(r.source).toBe('portable');
     // 单独子目录的理由：用户备份/删除数据时能一眼分辨，
     // 而且卸载（=删目录）时不会误删别的文件。
-    expect(r.cwd).toBe(`D:/Apps/Grading_exam/${DEFAULT_DATA_SUBDIR}`);
+    expect(r.cwd).toBe(`D:/Apps/StarPaper/${DEFAULT_DATA_SUBDIR}`);
   });
 
   it('便携目录末尾的斜杠不会造成双斜杠', () => {
-    for (const tail of ['D:/Apps/Grading_exam/', 'D:/Apps/Grading_exam\\', 'D:/Apps/Grading_exam//']) {
-      expect(resolveStoreDir({ portableDir: tail }).cwd).toBe('D:/Apps/Grading_exam/data');
+    for (const tail of ['D:/Apps/StarPaper/', 'D:/Apps/StarPaper\\', 'D:/Apps/StarPaper//']) {
+      expect(resolveStoreDir({ portableDir: tail }).cwd).toBe('D:/Apps/StarPaper/data');
     }
   });
 
   it('Windows 反斜杠路径也能正确处理', () => {
-    const r = resolveStoreDir({ portableDir: 'C:\\Users\\admin\\Desktop\\Grading_exam' });
-    expect(r.cwd).toBe('C:\\Users\\admin\\Desktop\\Grading_exam/data');
+    const r = resolveStoreDir({ portableDir: 'C:\\Users\\admin\\Desktop\\StarPaper' });
+    expect(r.cwd).toBe('C:\\Users\\admin\\Desktop\\StarPaper/data');
   });
 
   it('两者都给时显式指定优先（便于把数据集中到某个盘，或给测试用临时目录）', () => {
     const r = resolveStoreDir({
       explicitDir: 'E:/exam-data',
-      portableDir: 'D:/Apps/Grading_exam',
+      portableDir: 'D:/Apps/StarPaper',
     });
     expect(r.source).toBe('explicit');
     expect(r.cwd).toBe('E:/exam-data');
   });
 
   it('显式目录为空串时不能挡住便携目录（空值不算"用户指定了"）', () => {
-    const r = resolveStoreDir({ explicitDir: '', portableDir: 'D:/Apps/Grading_exam' });
+    const r = resolveStoreDir({ explicitDir: '', portableDir: 'D:/Apps/StarPaper' });
     expect(r.source).toBe('portable');
-    expect(r.cwd).toBe('D:/Apps/Grading_exam/data');
+    expect(r.cwd).toBe('D:/Apps/StarPaper/data');
   });
 
   it('可以自定义子目录名', () => {
@@ -93,7 +93,7 @@ describe('resolveStoreDirFromEnv', () => {
     expect(r.cwd).toBe('D:/Portable/data');
   });
 
-  it('读 GRADING_EXAM_DATA_DIR 作为显式目录并优先', () => {
+  it('读 STARPAPER_DATA_DIR 作为显式目录并优先', () => {
     const r = resolveStoreDirFromEnv({
       [ENV_DATA_DIR]: 'E:/data',
       [ENV_PORTABLE_DIR]: 'D:/Portable',

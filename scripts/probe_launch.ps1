@@ -20,7 +20,7 @@ function Probe-Exe([string]$exe, [string]$label) {
     $fi = Get-Item $exe
     Write-Host "  路径   $($fi.FullName)"
 
-    $before = @(Get-Process -Name 'Grading_exam' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    $before = @(Get-Process -Name 'StarPaper' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
     $out = Join-Path $env:TEMP 'ge_out.txt'
     $err = Join-Path $env:TEMP 'ge_err.txt'
     Remove-Item $out, $err -Force -ErrorAction SilentlyContinue
@@ -33,7 +33,7 @@ function Probe-Exe([string]$exe, [string]$label) {
     $new = @()
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Milliseconds 500
-        $new = @(Get-Process -Name 'Grading_exam' -ErrorAction SilentlyContinue |
+        $new = @(Get-Process -Name 'StarPaper' -ErrorAction SilentlyContinue |
             Where-Object { $before -notcontains $_.Id })
         if ($new.Count -gt 0 -and ($new | Where-Object { $_.MainWindowHandle -ne 0 })) { break }
     }
@@ -41,7 +41,7 @@ function Probe-Exe([string]$exe, [string]$label) {
     Write-Host "  观察 $([math]::Round($sw.Elapsed.TotalSeconds,1)) 秒后："
 
     if ($new.Count -eq 0) {
-        Write-Host '  ✗ 没有任何 Grading_exam 进程存活 —— 应用没起来'
+        Write-Host '  ✗ 没有任何 StarPaper 进程存活 —— 应用没起来'
     } else {
         Write-Host "  进程数 $($new.Count)"
         foreach ($pr in $new) {
@@ -72,5 +72,5 @@ function Probe-Exe([string]$exe, [string]$label) {
     Write-Host '  （已清理进程）'
 }
 
-Probe-Exe 'release\win-unpacked\Grading_exam.exe' '① 解压目录版（最接近"直接跑应用"）'
-Probe-Exe 'release\Grading_exam-0.1.0-便携版.exe' '② 单文件便携版'
+Probe-Exe 'release\win-unpacked\StarPaper.exe' '① 解压目录版（最接近"直接跑应用"）'
+Probe-Exe 'release\StarPaper-0.1.0-便携版.exe' '② 单文件便携版'

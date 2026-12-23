@@ -80,7 +80,7 @@ export function SheetPanel(): JSX.Element {
   // 1. 导入图片或 PDF
   async function handleImportFiles(): Promise<void> {
     try {
-      const res = await window.gradingExam.pickFile({
+      const res = await window.starPaper.pickFile({
         filters: [{ name: '答卷文件 (图片/PDF)', extensions: ['png', 'jpg', 'jpeg', 'pdf'] }],
         multi: true,
       });
@@ -93,7 +93,7 @@ export function SheetPanel(): JSX.Element {
       for (const p of res.paths) {
         if (p.toLowerCase().endsWith('.pdf')) {
           // 读取 PDF 为 base64
-          const readRes = await window.gradingExam.readImages([p]);
+          const readRes = await window.starPaper.readImages([p]);
           if (readRes.ok && readRes.images?.[0]) {
             const pages = await renderPdfToPages(readRes.images[0].dataUrl);
             pages.forEach((pg, i) => {
@@ -107,7 +107,7 @@ export function SheetPanel(): JSX.Element {
             });
           }
         } else {
-          const imgRes = await window.gradingExam.readImages([p]);
+          const imgRes = await window.starPaper.readImages([p]);
           if (imgRes.ok && imgRes.images?.[0]) {
             const img = imgRes.images[0];
             const size = await getImageSize(img.dataUrl);
@@ -344,7 +344,7 @@ export function SheetPanel(): JSX.Element {
 
           try {
             // 调用已有 AI 客户端进行切片评分
-            const aiRes = await window.gradingExam.aiGrade({
+            const aiRes = await window.starPaper.aiGrade({
               question: {
                 stem: r.title,
                 fullScore: r.fullScore,

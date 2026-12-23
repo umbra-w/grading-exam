@@ -115,7 +115,7 @@ export function PaperPanel(): JSX.Element {
     setBusy(true);
     try {
       const results = buildResults(parsed.students, sheet);
-      const r = await window.gradingExam.paperAggregate({
+      const r = await window.starPaper.paperAggregate({
         paperId: title,
         paperTitle: title,
         results,
@@ -138,11 +138,11 @@ export function PaperPanel(): JSX.Element {
       const ext = kind === 'excel' ? 'xlsx' : 'md';
       const r =
         kind === 'excel'
-          ? await window.gradingExam.exportExcel({
+          ? await window.starPaper.exportExcel({
               report,
               outPath: `${title}.${ext}`,
             })
-          : await window.gradingExam.exportMarkdown({
+          : await window.starPaper.exportMarkdown({
               report,
               outPath: `${title}.${ext}`,
             });
@@ -194,12 +194,12 @@ export function PaperPanel(): JSX.Element {
     setReadErrors([]);
     setVisionErr(null);
     try {
-      const pick = await window.gradingExam.pickFile({
+      const pick = await window.starPaper.pickFile({
         filters: [{ name: '答卷图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
         multi: true,
       });
       if (pick.canceled || pick.paths.length === 0) return;
-      const r = await window.gradingExam.readImages(pick.paths);
+      const r = await window.starPaper.readImages(pick.paths);
       setReadErrors(r.errors ?? []);
       if (!r.ok || !r.images || r.images.length === 0) {
         setImportMsg(r.error ?? '读取图片失败');
@@ -238,7 +238,7 @@ export function PaperPanel(): JSX.Element {
     const comma = img.dataUrl.indexOf(',');
     const mime = /^data:([^;]+);/.exec(img.dataUrl)?.[1] ?? 'image/jpeg';
     const base64 = comma >= 0 ? img.dataUrl.slice(comma + 1) : img.dataUrl;
-    const r = (await window.gradingExam.aiVisionAnswers({
+    const r = (await window.starPaper.aiVisionAnswers({
       images: [{ data: base64, mime }],
       questionCount: questions.length,
     })) as AICallResult;
@@ -364,7 +364,7 @@ export function PaperPanel(): JSX.Element {
           if (item.method !== 'ai') continue;
           const q = questions[item.index - 1]!;
           try {
-            const r = (await window.gradingExam.aiGrade({
+            const r = (await window.starPaper.aiGrade({
               question: {
                 stem: `第${item.index}题（${TYPES.find((t) => t.value === item.type)?.label ?? item.type}，满分${item.fullScore}）`,
                 fullScore: item.fullScore,

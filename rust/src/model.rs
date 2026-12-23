@@ -1,6 +1,6 @@
 //! 领域数据模型 —— 与 Electron 版 `src/shared/types.ts` 的形状保持一一对应。
 //!
-//! 所有结构通过 camelCase 序列化，旧版 `grading-exam.json` 里已有的数据
+//! 所有结构通过 camelCase 序列化，旧版 `starpaper.json` 里已有的数据
 //! （设置、复核队列、考试档案、用量）可以直接被新版读取。
 
 use serde::{Deserialize, Serialize};
@@ -1093,7 +1093,7 @@ pub struct ReadImagesResult {
 
 /* ------------------------------------------------------------- 持久化 */
 
-/// 落盘文件 `grading-exam.json` 的完整形状（与 Electron 版 electron-store 对齐）。
+/// 落盘文件 `starpaper.json` 的完整形状（与 Electron 版 electron-store 对齐）。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedDb {

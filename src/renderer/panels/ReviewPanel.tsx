@@ -78,7 +78,7 @@ export function ReviewPanel(): JSX.Element {
   const refresh = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
-      const r = await window.gradingExam.reviewQueue();
+      const r = await window.starPaper.reviewQueue();
       setItems(r.items);
       setStats(r.stats);
       setInvalidDropped(r.invalidDropped);
@@ -120,7 +120,7 @@ export function ReviewPanel(): JSX.Element {
     }
     setBusy(true);
     try {
-      const r = await window.gradingExam.reviewCorrect( {
+      const r = await window.starPaper.reviewCorrect( {
         id: item.id,
         score: n,
         ...(d.note ? { note: d.note } : {}),
@@ -143,7 +143,7 @@ export function ReviewPanel(): JSX.Element {
     const d = draftOf(item.id, item.effective.score);
     setBusy(true);
     try {
-      const r = await window.gradingExam.reviewCorrect( {
+      const r = await window.starPaper.reviewCorrect( {
         id: item.id,
         ...(toHit ? { markHit: [point] } : { markMissed: [point] }),
         ...(d.note ? { note: d.note } : {}),
@@ -165,7 +165,7 @@ export function ReviewPanel(): JSX.Element {
     const d = draftOf(item.id, item.effective.score);
     setBusy(true);
     try {
-      await window.gradingExam.reviewVerdict( {
+      await window.starPaper.reviewVerdict( {
         id: item.id,
         status,
         ...(d.note ? { note: d.note } : {}),
@@ -182,7 +182,7 @@ export function ReviewPanel(): JSX.Element {
   async function remove(item: ReviewItem): Promise<void> {
     setBusy(true);
     try {
-      const r = await window.gradingExam.reviewRemove( { id: item.id });
+      const r = await window.starPaper.reviewRemove( { id: item.id });
       if (!r.ok) {
         setWarn((w) => ({
           ...w,

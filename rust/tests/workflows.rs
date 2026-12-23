@@ -1,9 +1,9 @@
 //! 全流程集成测试：不依赖外网，把「设置 → AI 调用 → 阅卷任务 → 整卷报告 → 复核 → 学情 → 答题卡识别」
 //! 各条链路用公开 API 串起来跑一遍。AI 调用走本文件自己起的本地 HTTP 服务。
 
-use grading_exam::core::{analysis, exam, paper, paper_entry, review, sheet};
-use grading_exam::model::*;
-use grading_exam::services::{ai, export, store};
+use starpaper::core::{analysis, exam, paper, paper_entry, review, sheet};
+use starpaper::model::*;
+use starpaper::services::{ai, export, store};
 use serde_json::json;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("grading-exam-workflows-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("starpaper-workflows-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

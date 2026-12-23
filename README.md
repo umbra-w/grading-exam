@@ -1,4 +1,4 @@
-# Grading_exam
+# StarPaper
 
 本地运行的 AI 阅卷助手，帮老师批改作业和试卷、把分数填进网阅平台，并整理成绩。
 
@@ -10,19 +10,19 @@
 
 ## 快速开始
 
-1. 在 [Releases](https://github.com/umbra-w/grading-exam/releases/latest) 下载 Windows 版（Windows 10/11，64 位）。
-   - `Grading_exam-v0.3.0-windows-x64.exe`：单文件，双击运行
-   - `Grading_exam-v0.3.0-windows-x64.zip`：解压后运行，附带说明与许可
+1. 在 [Releases](https://github.com/umbra-w/StarPaper/releases/latest) 下载 Windows 版（Windows 10/11，64 位）。
+   - `StarPaper-v0.3.0-windows-x64.exe`：单文件，双击运行
+   - `StarPaper-v0.3.0-windows-x64.zip`：解压后运行，附带说明与许可
 2. 运行程序：
 
 ```powershell
-.\Grading_exam-v0.3.0-windows-x64.exe
+.\StarPaper-v0.3.0-windows-x64.exe
 ```
 
 3. 打开「设置」，在「AI 服务」里选择供应商，填写 API 地址、API Key 和模型名称，点「测试连接」，再点「保存设置」。
 4. 配置好 AI 后，到左侧对应面板开始使用。第一次用「浏览器阅卷」，先在页面上方填网址、打开页面并登录，再依次拾取题目区域、分数输入框、提交按钮，选择「试运行」开始。
 
-运行时数据保存在 `%APPDATA%\grading-exam\grading-exam.json`。
+运行时数据保存在 `%APPDATA%\starpaper\starpaper.json`。
 
 ## 配置
 
@@ -47,7 +47,7 @@ cd rust
 cargo build --release
 ```
 
-产物在 `rust\target\release\grading-exam.exe`。测试与目录说明见 [rust/README.md](rust/README.md)。
+产物在 `rust\target\release\starpaper.exe`。测试与目录说明见 [rust/README.md](rust/README.md)。
 
 ## 许可
 

@@ -32,7 +32,7 @@ if (-not (Test-Path $iconPath)) {
 
 $portable = Get-ChildItem $rel -Filter '*便携版*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 $zip = Get-ChildItem $rel -Filter '*.zip' -ErrorAction SilentlyContinue | Select-Object -First 1
-$unpacked = Join-Path $rel 'win-unpacked\Grading_exam.exe'
+$unpacked = Join-Path $rel 'win-unpacked\StarPaper.exe'
 
 if (-not $portable -and -not $zip) {
     Write-Host '  - 不适用：release/ 下没有便携版 exe 或 zip'
@@ -84,7 +84,7 @@ function Check-Exe([string]$exe, [string]$label) {
     $v = $fi.VersionInfo
     Write-Host "  产品名      $($v.ProductName)"
     Write-Host "  版权        $($v.LegalCopyright)"
-    if ($v.ProductName -ne 'Grading_exam') { $fail += "产品名是 '$($v.ProductName)'，期望 'Grading_exam'" }
+    if ($v.ProductName -ne 'StarPaper') { $fail += "产品名是 '$($v.ProductName)'，期望 'StarPaper'" }
     if ([string]::IsNullOrWhiteSpace($v.LegalCopyright)) { $fail += '版权信息为空' }
     # 太小说明 Electron 运行库/资源没打进去
     if ($fi.Length -lt 60MB) { $fail += "体积只有 $([math]::Round($fi.Length / 1MB, 2)) MB，资源可能没打进去" }
@@ -113,7 +113,7 @@ if ($unpacked -and (Test-Path $unpacked)) {
     # zip 存在但没解压目录：至少确认 zip 里含主 exe，避免"包是空的但看着通过"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
-    $hasMain = $z.Entries | Where-Object { $_.FullName -match 'Grading_exam\.exe$' }
+    $hasMain = $z.Entries | Where-Object { $_.FullName -match 'StarPaper\.exe$' }
     $count = $z.Entries.Count
     $z.Dispose()
     Write-Host ''
@@ -121,8 +121,8 @@ if ($unpacked -and (Test-Path $unpacked)) {
     Write-Host "  文件        $($zip.Name)"
     Write-Host "  体积        $([math]::Round($zip.Length / 1MB, 2)) MB"
     Write-Host "  条目        $count"
-    if (-not $hasMain) { $allFail += 'zip 里没有 Grading_exam.exe' }
-    else { Write-Host '  主程序      OK 含 Grading_exam.exe' }
+    if (-not $hasMain) { $allFail += 'zip 里没有 StarPaper.exe' }
+    else { Write-Host '  主程序      OK 含 StarPaper.exe' }
     if ($count -lt 50) { $allFail += "zip 只有 $count 个条目，Electron 运行库可能没打进去" }
 }
 

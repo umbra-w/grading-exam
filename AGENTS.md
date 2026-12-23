@@ -11,7 +11,7 @@
 
 ## 1. 这个项目是什么
 
-**Grading_exam**（原名 YJAI · 阅卷AI）—— Electron 桌面端的 AI 阅卷助手。
+**StarPaper**（原名 YJAI · 阅卷AI）—— Electron 桌面端的 AI 阅卷助手。
 
 老师在自己**拥有账号的阅卷平台**上，由软件自动完成"看题目 → 评学生答案 →
 把分数填进平台的输入框 → 提交"这一串操作。全部数据落本机，无后端。
@@ -388,11 +388,11 @@ PowerShell 里转义引号，实测每次都要写错一两轮才跑得起来。
 
 #### 手抄的类型副本会静默失效
 
-`src/renderer/env.d.ts` 曾手抄一份 `GradingExamBridge`，14 个方法、
+`src/renderer/env.d.ts` 曾手抄一份 `StarPaperBridge`，14 个方法、
 返回类型大量写成 `unknown`。后果：**字段名写错在渲染层完全不报错**
 （本轮把 `r.result` / `r.diagnostic` 写成错名，一路活到运行时）。
 
-现在真源是 `src/preload/index.ts` 的 `GradingExamApi = Omit<typeof api, 'invoke'>`，
+现在真源是 `src/preload/index.ts` 的 `StarPaperApi = Omit<typeof api, 'invoke'>`，
 `env.d.ts` 只做 `import type {} from '../preload/index'`。
 **不要在任何地方手抄这份类型。**
 
@@ -541,7 +541,7 @@ feat(界面): 简洁 + 一点点二次元；修掉四处「界面在说谎」
 ### 8.5 目录规则（workspace 级，见上级 AGENTS.md）
 
 本项目所有文件都在
-`C:\Users\admin\Desktop\_agent_workspace\Grading_exam\` 内。
+`C:\Users\admin\Desktop\_agent_workspace\StarPaper\` 内。
 临时/生成文件不要写到 `_agent_workspace` 根目录或桌面。
 
 ---

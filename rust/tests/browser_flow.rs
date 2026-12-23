@@ -5,12 +5,12 @@
 //!
 //! 需要本机有 Edge 或 Chrome；没有则跳过。测试通过环境变量让浏览器以无头模式启动。
 
-use grading_exam::core::submit_guard::GuardState;
-use grading_exam::model::*;
-use grading_exam::services::browser::BrowserCommand;
-use grading_exam::services::cdp;
-use grading_exam::services::store::StoreSource;
-use grading_exam::ui::GradingApp;
+use starpaper::core::submit_guard::GuardState;
+use starpaper::model::*;
+use starpaper::services::browser::BrowserCommand;
+use starpaper::services::cdp;
+use starpaper::services::store::StoreSource;
+use starpaper::ui::GradingApp;
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("grading-exam-flow-{tag}-{}-{}", std::process::id(), now_ms()));
+    let dir = std::env::temp_dir().join(format!("starpaper-flow-{tag}-{}-{}", std::process::id(), now_ms()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -74,7 +74,7 @@ fn mock_ai() -> AIConfig {
 fn wait_until(app: &mut GradingApp, what: &str, timeout: Duration, mut done: impl FnMut(&GradingApp) -> bool) {
     let deadline = Instant::now() + timeout;
     loop {
-        grading_exam::ui::panels::browser::poll(app);
+        starpaper::ui::panels::browser::poll(app);
         if done(app) {
             return;
         }
@@ -96,7 +96,7 @@ fn full_browser_flow_runs_all_five_gates_and_never_resubmits() {
             return;
         }
     };
-    std::env::set_var("GRADING_EXAM_BROWSER_HEADLESS", "1");
+    std::env::set_var("STARPAPER_BROWSER_HEADLESS", "1");
     let dir = temp_dir("guarded");
     let mut app = GradingApp::new_with(eframe::egui::Context::default(), dir.clone(), StoreSource::Explicit);
     app.db.settings.ai = mock_ai();
@@ -135,10 +135,10 @@ fn full_browser_flow_runs_all_five_gates_and_never_resubmits() {
     std::thread::sleep(Duration::from_millis(900));
 
     // 开始连续阅卷（自动模式）
-    grading_exam::ui::panels::browser::start_cycle(&mut app, true);
+    starpaper::ui::panels::browser::start_cycle(&mut app, true);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        grading_exam::ui::panels::browser::poll(&mut app);
+        starpaper::ui::panels::browser::poll(&mut app);
         if app.browser.guard.is_halted() {
             break;
         }
@@ -162,18 +162,18 @@ fn full_browser_flow_runs_all_five_gates_and_never_resubmits() {
     assert!(app.db.guard_halted, "停机状态应写入配置文件");
     assert_eq!(app.db.submit_wal.len(), 1, "提交前应已把一个卷面指纹写入账本");
     let w0 = app.db.submit_wal[0].clone();
-    let on_disk = std::fs::read_to_string(dir.join("grading-exam.json")).unwrap();
+    let on_disk = std::fs::read_to_string(dir.join("starpaper.json")).unwrap();
     assert!(on_disk.contains(&w0) && on_disk.contains("\"guardHalted\": true"), "账本与停机标志应已落盘");
 
     // 停机状态下不允许再给任何卷上锁
-    grading_exam::ui::panels::browser::release_guard_halt(&mut app);
+    starpaper::ui::panels::browser::release_guard_halt(&mut app);
     assert_eq!(app.browser.guard.state(), GuardState::Idle);
     assert!(!app.db.guard_halted);
 
     // 人工放行后，同一张卷面（指纹仍在账本里）再次尝试，必须被拒绝，不能二次提交
     let before = app.logs.len();
     app.browser.last_error = None;
-    grading_exam::ui::panels::browser::start_cycle(&mut app, true);
+    starpaper::ui::panels::browser::start_cycle(&mut app, true);
     wait_until(&mut app, "账本拒绝重复卷面", Duration::from_secs(15), |a| a.browser.last_error.is_some() && !a.browser.loop_active);
     let new_logs: Vec<String> = app.logs.iter().skip(before).map(|l| l.message.clone()).collect();
     assert!(new_logs.iter().any(|l| l.contains("已在已提交账本中")), "应明确拒绝已提交过的卷面：{new_logs:?}");
@@ -181,7 +181,7 @@ fn full_browser_flow_runs_all_five_gates_and_never_resubmits() {
 
     app.browser.handle.as_ref().unwrap().send(BrowserCommand::Close);
     let _ = std::thread::sleep(Duration::from_millis(800));
-    grading_exam::ui::panels::browser::poll(&mut app);
+    starpaper::ui::panels::browser::poll(&mut app);
     drop(app);
     let _ = std::fs::remove_dir_all(&dir);
 }

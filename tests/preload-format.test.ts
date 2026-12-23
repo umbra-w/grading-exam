@@ -14,7 +14,7 @@
  *     · 但 `entryFileNames: '[name].js'`（扩展名却是 .js）
  *     · 而打包后的 package.json 带 `"type": "module"`
  *   → Node 按 ESM 解析一份 CJS 文件 → require 未定义 → preload 加载失败
- *   → window.gradingExam 不存在 → 渲染层白屏 → 窗口随即消失。
+ *   → window.starPaper 不存在 → 渲染层白屏 → 窗口随即消失。
  *
  * 为什么必须用测试钉住、而不是靠人记住：
  *   这个缺陷**在任何本地检查里都看不见** —— tsc 过、vitest 过、build 过、

@@ -69,20 +69,20 @@ export function BrowserPanel(): JSX.Element {
 
   async function handleExtractRubric(): Promise<void> {
     try {
-      const res = await window.gradingExam.pickFile({
+      const res = await window.starPaper.pickFile({
         filters: [{ name: '评分细则截图', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
         multi: false,
       });
       if (res.canceled || !res.paths[0]) return;
       setBusy(true);
       log('info', '正在通过 AI 视觉解析评分细则截图...');
-      const read = await window.gradingExam.readImages([res.paths[0]]);
+      const read = await window.starPaper.readImages([res.paths[0]]);
       if (!read.ok || !read.images?.[0]) {
         log('error', '未能读取所选截图');
         return;
       }
       const base64 = read.images[0].dataUrl.split(',')[1] ?? '';
-      const extRes = await window.gradingExam.aiExtractRubric({
+      const extRes = await window.starPaper.aiExtractRubric({
         image: { data: base64, mime: 'image/jpeg' },
       });
       if (extRes.ok && extRes.rubric) {
@@ -127,7 +127,7 @@ export function BrowserPanel(): JSX.Element {
   useEffect(() => {
     let alive = true;
     const sync = (): void => {
-      void window.gradingExam
+      void window.starPaper
         .pickerState()
         .then((s) => {
           if (!alive) return;
@@ -152,14 +152,14 @@ export function BrowserPanel(): JSX.Element {
 
   // 订阅拾取结果。必须取消订阅：StrictMode 下会挂载两次，漏了会收到双份
   useEffect(() => {
-    const off = window.gradingExam.onPick((r) => {
+    const off = window.starPaper.onPick((r) => {
       setPicked((prev) => ({ ...prev, [r.kind]: r }));
       setPicking(null);
       const where = r.mode === 'coordinate' ? `坐标 (${r.topX}, ${r.topY})` : (r.selector ?? '(无选择器)');
       log('ok', `已拾取「${labelOf(r.kind)}」：${where}${r.inIframe ? '（iframe 内）' : ''}`);
     });
     // 窗口被用户关掉时同步状态，否则面板会一直显示"窗口已打开"
-    const offClosed = window.gradingExam.onBrowserClosed(() => {
+    const offClosed = window.starPaper.onBrowserClosed(() => {
       setOpened(false);
       setPicking(null);
       log('warn', '阅卷窗口已被关闭');
@@ -175,7 +175,7 @@ export function BrowserPanel(): JSX.Element {
      * 必须真的收下来：否则面板无法反映运行状态，老师会以为
      * "点了开始没反应"。也必须取消订阅（StrictMode 挂载两次会收双份）。
      */
-    const offProgress = window.gradingExam.onProgress((raw) => {
+    const offProgress = window.starPaper.onProgress((raw) => {
       const p = raw as { running?: boolean; handled?: number; current?: string } | null;
       if (!p) return;
       setAutoRunning(Boolean(p.running));
@@ -197,7 +197,7 @@ export function BrowserPanel(): JSX.Element {
     }
     setBusy(true);
     try {
-      const res = await window.gradingExam.browserOpen(target, kernel);
+      const res = await window.starPaper.browserOpen(target, kernel);
       setOpened(res.ok);
       log(res.ok ? 'ok' : 'error', res.ok ? `已打开阅卷窗口：${target}` : `打开失败：${res.error ?? '未知原因'}`);
     } finally {
@@ -211,12 +211,12 @@ export function BrowserPanel(): JSX.Element {
       log('warn', '请先填写网址再跳转');
       return;
     }
-    const res = await window.gradingExam.browserNavigate(target);
+    const res = await window.starPaper.browserNavigate(target);
     if (!res.ok) log('error', `跳转失败：${res.error ?? '未知原因'}`);
   }
 
   async function closePage(): Promise<void> {
-    await window.gradingExam.browserClose();
+    await window.starPaper.browserClose();
     setOpened(false);
     setPicking(null);
   }
@@ -228,11 +228,11 @@ export function BrowserPanel(): JSX.Element {
     }
     // 再点一次同一项 = 取消，避免误触发后无法退出
     if (picking === kind) {
-      await window.gradingExam.pickerCancel();
+      await window.starPaper.pickerCancel();
       setPicking(null);
       return;
     }
-    const res = await window.gradingExam.pickerStart(kind);
+    const res = await window.starPaper.pickerStart(kind);
     if (!res.ok) {
       log('error', `进入拾取失败：${res.error ?? '未知原因'}`);
       return;
@@ -248,7 +248,7 @@ export function BrowserPanel(): JSX.Element {
       return;
     }
     // 契约里坐标字段是 localX / localY（相对当前 frame），页面坐标系
-    const res = await window.gradingExam.pickerCoordinate({
+    const res = await window.starPaper.pickerCoordinate({
       kind,
       localX: coord.x,
       localY: coord.y,
@@ -263,7 +263,7 @@ export function BrowserPanel(): JSX.Element {
   }
 
   async function captureQuestion(): Promise<void> {
-    const res = await window.gradingExam.captureQuestion();
+    const res = await window.starPaper.captureQuestion();
     if (!res.ok) {
       log('error', `截图失败：${res.error ?? '未知原因'}`);
       return;
@@ -273,7 +273,7 @@ export function BrowserPanel(): JSX.Element {
   }
 
   async function checkDrift(): Promise<void> {
-    const res = await window.gradingExam.checkDrift();
+    const res = await window.starPaper.checkDrift();
     if (!res.changed) {
       log('ok', '页面结构与拾取时一致');
       return;
@@ -314,7 +314,7 @@ export function BrowserPanel(): JSX.Element {
     }
     setBusy(true);
     try {
-      const res = await window.gradingExam.autoStart({
+      const res = await window.starPaper.autoStart({
         pageUrl: url.trim(),
         kernel,
         mode,
@@ -351,7 +351,7 @@ export function BrowserPanel(): JSX.Element {
   }
 
   async function stopAuto(): Promise<void> {
-    const res = await window.gradingExam.autoStop();
+    const res = await window.starPaper.autoStop();
     // 主进程会说"当前没有正在运行的连续阅卷"；这里如实跟随，
     // 不因为本地以为是运行中就假装停掉了
     log(res.ok ? 'info' : 'warn', res.ok ? '已请求停止连续阅卷' : '当前没有正在运行的连续阅卷');
@@ -359,7 +359,7 @@ export function BrowserPanel(): JSX.Element {
   }
 
   async function confirmAuto(): Promise<void> {
-    const res = await window.gradingExam.autoConfirm();
+    const res = await window.starPaper.autoConfirm();
     log(res.ok ? 'ok' : 'warn', res.ok ? '已确认本份评分' : '当前没有等待确认的评分');
   }
 

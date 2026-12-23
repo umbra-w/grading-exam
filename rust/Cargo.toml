@@ -1,16 +1,16 @@
 [package]
-name = "grading-exam"
+name = "starpaper"
 version = "0.3.0"
 edition = "2021"
-description = "Grading_exam · 本地优先的 AI 阅卷助手（Rust + egui 重构版）"
+description = "StarPaper · 本地优先的 AI 阅卷助手（Rust + egui 重构版）"
 license = "MIT"
 
 [[bin]]
-name = "grading-exam"
+name = "starpaper"
 path = "src/main.rs"
 
 [lib]
-name = "grading_exam"
+name = "starpaper"
 path = "src/lib.rs"
 
 [dependencies]

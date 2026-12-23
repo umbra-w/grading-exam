@@ -76,7 +76,7 @@ C 动 `page/`），可 2 人并行；D1 与 A/B/C 完全并行（只动 `tests/s
 | A1 修 `verify_ui.py` 的假断言 | 它正在强制要求界面出现「自动判分尚未接线」，而该功能已接通。删断言、删那句 notice，改为断言「客观题本地比对 / 主观题 AI 评分」；`PANEL_FORBID['paper']` 加「尚未接线」 | `preview/verify_ui.py:107`、`panels/PaperPanel.tsx:436`、文件头 30-41 | 注入删除真实文案 → `ui:verify` 变红 |
 | A2 修"空输入即通过"的校验器 | `check_tree.py`（0 条目仍 ✓）、`freeze.py`（三段全跳过仍说"一致"）、`validate_dataset.py`（0 行仍通过） | 三个脚本各加 `if 解析/检查项 == 0 → exit 2` | 各自注入空输入 → 必须 exit≠0 |
 | A3 修 `smoke-main.cjs` | ① preload 路径 `.js`→`.cjs`；② Electron 45 的 `console-message` 签名改成 `(event, details)`；③ 断言 `pong === 'ok'` 而不是"是字符串" | `scripts/smoke-main.cjs:34,47,77,83` | 在能起 Electron 的机器上跑；或断言"未注册通道必须失败"的反向用例 |
-| A4 数据集路径不再指向库外 | `validate:dataset` 指向 `../Grading_exam_research/`（不存在）→ `verify:all` 必红。改为仓库内 `tests/fixtures/dataset-sample.csv`，缺失时 exit 3（不适用） | `package.json:24`、`scripts/validate_dataset.py` | 本机 `pnpm verify:all` 能真的跑完 |
+| A4 数据集路径不再指向库外 | `validate:dataset` 指向 `../StarPaper_research/`（不存在）→ `verify:all` 必红。改为仓库内 `tests/fixtures/dataset-sample.csv`，缺失时 exit 3（不适用） | `package.json:24`、`scripts/validate_dataset.py` | 本机 `pnpm verify:all` 能真的跑完 |
 | A5 契约哈希漂移裁定 | 确认 CONTRACT.md 的变更是否有意：有 → `pnpm freeze:contract` + 升 `contract_v2` + 在 §7 记一笔；无 → 回退 | `CONTRACT.md`、`freeze_manifest.json` | `freeze:verify` 绿，且记录里有理由 |
 | A6 把 `probe:package` 纳入 `verify:all` | 唯一"验证器验证器"不该靠人记得手跑 | `package.json:40` | `verify:all` 输出里看到 probe 段 |
 | A7 文档同步 | STATUS/README 里"未实现/尚未接线"逐条复核（方法论见 AGENTS §6.4 的 grep） | 文档 | grep 出来的每条都能对应到代码现状 |

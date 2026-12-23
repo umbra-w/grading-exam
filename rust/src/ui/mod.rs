@@ -83,7 +83,7 @@ impl Page {
             Page::Settings => "settings",
         }
     }
-    /// 与原版 URL hash（`#settings`）等价的深链：`GRADING_EXAM_START_PAGE=single`。
+    /// 与原版 URL hash（`#settings`）等价的深链：`STARPAPER_START_PAGE=single`。
     /// 用途是逐面板截图与自动化检查，不影响正常启动。
     pub fn from_key(key: &str) -> Option<Page> {
         Page::ALL.into_iter().find(|p| p.key() == key)
@@ -137,7 +137,7 @@ impl GradingApp {
         logs.push_back(LogEntry {
             ts: now_ms(),
             level: LogLevel::Info,
-            message: format!("Grading_exam (Rust + egui) 已启动，数据目录：{}", data_dir.display()),
+            message: format!("StarPaper (Rust + egui) 已启动，数据目录：{}", data_dir.display()),
             depth: None,
         });
         if !store::db_file(&data_dir).exists() {
@@ -169,7 +169,7 @@ impl GradingApp {
             browser,
             sheet: Default::default(),
         };
-        if let Ok(key) = std::env::var("GRADING_EXAM_START_PAGE") {
+        if let Ok(key) = std::env::var("STARPAPER_START_PAGE") {
             if let Some(page) = Page::from_key(key.trim()) {
                 app.page = page;
             }
@@ -226,7 +226,7 @@ impl GradingApp {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
             ui.painter().rect_filled(rect, CornerRadius::same(4), p.accent);
             ui.painter().circle_filled(rect.center(), 3.0, Color32::WHITE);
-            ui.label(theme::strong("Grading_exam", 14.0, p.text));
+            ui.label(theme::strong("StarPaper", 14.0, p.text));
         });
         ui.horizontal(|ui| {
             ui.add_space(26.0);
@@ -553,7 +553,7 @@ mod headless_ui_tests {
     }
 
     fn temp_data_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("grading-exam-ui-{tag}-{}-{}", std::process::id(), now_ms()));
+        let dir = std::env::temp_dir().join(format!("starpaper-ui-{tag}-{}-{}", std::process::id(), now_ms()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

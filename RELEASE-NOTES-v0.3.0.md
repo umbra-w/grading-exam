@@ -1,4 +1,4 @@
-# Grading_exam v0.3.0
+# StarPaper v0.3.0
 
 本地运行的 AI 阅卷助手，Windows 桌面版。
 
@@ -6,8 +6,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `Grading_exam-v0.3.0-windows-x64.exe` | 单文件，约 25 MB，双击运行 |
-| `Grading_exam-v0.3.0-windows-x64.zip` | 解压后运行 `grading-exam.exe`，附带 README 与许可 |
+| `StarPaper-v0.3.0-windows-x64.exe` | 单文件，约 25 MB，双击运行 |
+| `StarPaper-v0.3.0-windows-x64.zip` | 解压后运行 `starpaper.exe`，附带 README 与许可 |
 
 ## 这个版本带来什么
 
@@ -21,4 +21,4 @@
 - 浏览器自动填分与提交尚未在真实阅卷平台验证。第一次使用请选择「试运行」模式并人工核对；「自动」模式会真的提交答卷。
 - 仅用于本人拥有账号并已获授权的阅卷平台。
 - 程序未做商业签名，Windows 首次运行可能提示「未知发布者」，选择「更多信息 → 仍要运行」。
-- 配置与数据保存在 `%APPDATA%\grading-exam`。
+- 配置与数据保存在 `%APPDATA%\starpaper`。

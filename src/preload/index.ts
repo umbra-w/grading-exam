@@ -141,7 +141,7 @@ const api = {
    * 三个方法都只是 `invoke` 的薄包装。**不要在渲染层直接写通道名**：
    * 桥刻意不暴露 `invoke`（§4.2），就是为了让通道名只出现在
    * types.ts 一处——散到多处后改名漏一处就是"点了没反应"的静默 bug。
-   * 本轮接线时我在面板里写了 `gradingExam.invoke(...)`，被 tsc 抓住了。
+   * 本轮接线时我在面板里写了 `starPaper.invoke(...)`，被 tsc 抓住了。
    */
   autoStart: (cfg: Parameters<IPC['auto:start']>[0]) => invoke('auto:start', cfg),
   autoStop: () => invoke('auto:stop'),
@@ -251,12 +251,12 @@ const api = {
  * 原先 `env.d.ts` 手抄了一份且把返回类型大量写成 `unknown`，
  * 结果字段名写错在渲染层完全不报错。
  */
-export type GradingExamApi = Omit<typeof api, 'invoke'>;
+export type StarPaperApi = Omit<typeof api, 'invoke'>;
 
 declare global {
   interface Window {
-    gradingExam: GradingExamApi;
+    starPaper: StarPaperApi;
   }
 }
 
-contextBridge.exposeInMainWorld('gradingExam', api);
+contextBridge.exposeInMainWorld('starPaper', api);

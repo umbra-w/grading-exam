@@ -441,7 +441,7 @@ pub fn tick(ui: &AppWin, app: &mut GradingApp) {
 #[cfg(test)]
 pub(crate) mod test_support {
     //! 无头渲染：把 Slint 窗口画进内存，不创建系统窗口。设置环境变量
-    //! `GRADING_EXAM_SLINT_SHOT_DIR=<目录>` 时，每张图还会存成 PNG 供人工或像素脚本检查。
+    //! `STARPAPER_SLINT_SHOT_DIR=<目录>` 时，每张图还会存成 PNG 供人工或像素脚本检查。
 
     use super::AppWin;
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -492,7 +492,7 @@ pub(crate) mod test_support {
             r.render(buf.make_mut_slice(), SIZE.0 as usize);
         }), "窗口没有请求重绘");
         let img = image::RgbImage::from_raw(SIZE.0, SIZE.1, buf.as_bytes().to_vec()).expect("像素缓冲尺寸不对");
-        if let Ok(dir) = std::env::var("GRADING_EXAM_SLINT_SHOT_DIR") {
+        if let Ok(dir) = std::env::var("STARPAPER_SLINT_SHOT_DIR") {
             let _ = std::fs::create_dir_all(&dir);
             let _ = img.save(std::path::Path::new(&dir).join(format!("{name}.png")));
         }
@@ -558,7 +558,7 @@ mod tests {
     const DANGER_SOFT: [u8; 3] = [0xFB, 0xE7, 0xE4];
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("grading-exam-slint-single-{tag}-{}", crate::model::now_ms()));
+        let dir = std::env::temp_dir().join(format!("starpaper-slint-single-{tag}-{}", crate::model::now_ms()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

@@ -1,6 +1,6 @@
 # Rust 重构迁移记录（2026-12-22）
 
-> 目标：把 Electron 版 `Grading_exam` 迁到 Rust + egui/eframe + egui_extras，主界面不依赖 Electron / WebView，跑起来的体积和依赖尽量小；网阅平台辅助批改改为驱动系统 Chrome / Edge。
+> 目标：把 Electron 版 `StarPaper` 迁到 Rust + egui/eframe + egui_extras，主界面不依赖 Electron / WebView，跑起来的体积和依赖尽量小；网阅平台辅助批改改为驱动系统 Chrome / Edge。
 > 结论：**核心逻辑、持久化与八个面板已落地并编译通过，单元测试 630 项全绿（含 2 项无头界面渲染测试），release 单 exe 13.82 MB**。界面已按 Electron 版 CSS 复刻（见 `rust/README.md` 的「界面复刻」）。尚未在真实阅卷平台 / 真实 API Key / 真实答题卡上验证；未移植项见 `rust/README.md` 的「未完成与已知限制」。
 
 ## 1. 技术选型落地
@@ -11,7 +11,7 @@
 | 字体/主题 | 系统字体栈 + CSS 变量 | 运行时加载 `C:\Windows\Fonts\{msyh.ttc,simhei.ttf,simsun.ttc,…}`；Fluent 浅/深色板移植到 `ui/theme.rs` |
 | 主进程逻辑 | TypeScript（Node） | Rust 2021，模块见 `rust/src/{core,services}` |
 | 原生窗口 | BrowserWindow（嵌入阅卷页） | 外部系统 Chrome/Edge + 原生同步 CDP（tungstenite WebSocket） |
-| 配置存储 | electron-store (`grading-exam.json`) | 同名 JSON、同字段名的 `serde_json` 实现（`services/store.rs`），原子写 + 损坏备份 |
+| 配置存储 | electron-store (`starpaper.json`) | 同名 JSON、同字段名的 `serde_json` 实现（`services/store.rs`），原子写 + 损坏备份 |
 | Excel / Markdown | exceljs / 手写 | `rust_xlsxwriter` / 手写 Markdown |
 | docx / pdf 解析 | mammoth / pdf-parse | `zip` + `quick-xml`（抽 `w:t`）/ `pdf-extract` |
 | AI 调用 | Node fetch | `reqwest` + `tokio`，请求体/提示词/清洗/多轮逻辑移植自 `client.ts`、`compat.ts`、`prompts.ts`、`ensemble.ts` |
@@ -49,21 +49,21 @@
 ## 3. 验收证据（真跑过的命令）
 
 ```text
-cd D:\_workspace_\repos\grading-exam\rust
+cd D:\_workspace_\repos\starpaper\rust
 cargo test --lib
   -> test result: ok. 630 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
 
 cargo build --release
   -> Finished `release` profile [optimized] target(s) in 34.17s
-  -> target\release\grading-exam.exe = 13.82 MB
+  -> target\release\starpaper.exe = 13.82 MB
 
-# 启动验证（GRADING_EXAM_DATA_DIR 指向 rust\.devdata；UI 复刻后复跑 release）
-Start-Process target\release\grading-exam.exe
-  -> PID=29044 exited=False title="Grading_exam · AI 智能阅卷助手"
-  -> 数据目录生成 grading-exam.json；无崩溃
+# 启动验证（STARPAPER_DATA_DIR 指向 rust\.devdata；UI 复刻后复跑 release）
+Start-Process target\release\starpaper.exe
+  -> PID=29044 exited=False title="StarPaper · AI 智能阅卷助手"
+  -> 数据目录生成 starpaper.json；无崩溃
 ```
 
-`target\release\grading-exam.exe` 是未经打包器封装的裸 exe；若要发给用户还需补图标/版本信息/可选签名。
+`target\release\starpaper.exe` 是未经打包器封装的裸 exe；若要发给用户还需补图标/版本信息/可选签名。
 
 **未完成的验证**：桌面会话在验证时处于锁屏（CUA `SESSION_LOCKED`），无法截图逐面板目检或做点击交互测试，也没有做截图对比；界面验证只到「2 项无头 egui 渲染测试（空/预置数据 × 八面板 + 展开态，无 panic）+ release 启动窗口存活」。验证用进程已用 `Stop-Process` 结束并删除 `.devdata`。浏览器 CDP 与真实 AI API 均未在真机/真实服务上跑过，状态只能记为「代码路径完备、待真机验证」。
 
@@ -72,7 +72,7 @@ Start-Process target\release\grading-exam.exe
 1. **UI 选 egui 保持"轻"**：放弃复用现有 React 代码（约 340 KB 渲染层），换来的是一份不依赖任何 WebView/Chromium 运行时的窗口与更小的发布体积（13.82 MB vs Electron 便携版 179 MB / 解压版 295 MB）。第一版界面自由布局被指出不还原后，第二轮改为逐 CSS 令牌/逐面板结构复刻（色板、Segoe UI + 雅黑 + Segoe UI Symbol/Emoji 回退、侧栏 mark 与左指示条、状态栏、日志抽屉、模式卡、拾取格、result 块、空状态）；egui 自绘控件与 DOM 仍有字体渲染/内边距级差异，未做像素比对。
 2. **浏览器阅卷改用系统 Chrome/Edge**：Tauri/Electron 内嵌窗口的 CDP 附加与发行包解耦；CDP 是纯 Rust 依赖（tungstenite），启动参数和 profile 目录可审计。代价是原 `webContents.debugger` 下的 OOPIF 自动定位与 preload 注入要重写——目前只实现顶层文档拾取与脚本注入，其余是明确缺口。
 3. **安全闸门显式降级而非假装保留**：原版五道提交闸门没有逐条移植；UI 在「浏览器阅卷」顶部明确写出简化范围与未验证状态，且 steady 默认需人工确认、top 需二次确认。**在补齐闸门与真机验证前，不应把它用于真实成绩提交。**
-4. **数据形状兼容旧版**：`model.rs` 全量 camelCase serde，可以读取旧 `grading-exam.json` 的设置与队列；`PersistedDb` 用 `#[serde(default)]` 容忍字段缺失。
+4. **数据形状兼容旧版**：`model.rs` 全量 camelCase serde，可以读取旧 `starpaper.json` 的设置与队列；`PersistedDb` 用 `#[serde(default)]` 容忍字段缺失。
 5. **多轮评分合并保留置信度语义**：AI 多轮调用用 `judge_ensemble_with_options(results, …)` 而非仅分数入口，以免丢失「每次运行低自评置信度 → 必须复核」规则。
 
 ### 2026-12-22 第四轮：界面迁移到 Slint，八个面板全部完成
@@ -89,7 +89,7 @@ egui 版在控件质感和图标上达不到要求，改为 Slint 1.19（软件�
 - **顺带修正的问题**：
   - `services/cdp.rs` 读取调试端口时等连接关闭导致必然超时（真实 Edge 上发现），改为按 `Content-Length` 读取。
   - `core/paper_entry.rs` 缺分的题现在带 `pending` 标记，导出件显示「待评」而不是「0」。
-- **保留的回退**：`grading-exam.exe --egui` 打开上一版界面。移除 egui 需要把被复用的面板函数搬到独立模块，留待下一步。
+- **保留的回退**：`starpaper.exe --egui` 打开上一版界面。移除 egui 需要把被复用的面板函数搬到独立模块，留待下一步。
 - **验证**：`cargo test --lib` 637 通过；`--test workflows` 7 通过；`--test cdp_live` 在真实 Edge 上 2 通过；
   40 张界面截图的外观与边界检查全部通过（见 `rust/README.md` 的验证记录）。
 
@@ -98,7 +98,7 @@ egui 版在控件质感和图标上达不到要求，改为 Slint 1.19（软件�
 ### 2026-12-22 第三轮：界面审核（以截图为据）
 
 桌面仍锁屏、模型不能读图，改用 `PrintWindow(PW_RENDERFULLCONTENT)` 抓取八个面板的客户区截图
-（脚本与截图在 `work_dir\grading-exam-ui-review\`，新增深链 `GRADING_EXAM_START_PAGE=<panel>`），
+（脚本与截图在 `work_dir\starpaper-ui-review\`，新增深链 `STARPAPER_START_PAGE=<panel>`），
 再用像素统计与字符画审阅。据此修掉的问题：
 
 | 问题 | 证据 | 修复 |
@@ -132,5 +132,5 @@ egui 版在控件质感和图标上达不到要求，改为 Slint 1.19（软件�
 - 停机状态持久化：`PersistedDb` 新增 `submit_wal`、`guard_halted`（serde default 兼容旧配置）；`GradingApp::new_with` 用 `TransactionalSubmitGuard::restore` 恢复；新增 `release_guard_halt`；Slint 浏览器页顶部加红色停机警示条与「人工确认后放行」按钮。
 - 手动填分与手动提交也走同一套闸门：`start_manual_fill`（先截图 `ManualArm` 上锁再预检）、`request_submit`（未完成填分与失焦回读则拒绝提交）；`ui_slint/pages/browser.rs` 的 `on_fill_clicked`、`on_submit_clicked`、`on_confirm_steady_ok` 改调这些函数。
 - 节流：`schedule` 按 `throttle_ms` 延后每一步，`execute_deferred` 更新时间戳；`next_timeout_ms` 现在有真实用途（点击提交后等待确认换卷的截止时间）。界面文案同步更新。
-- 测试：新增 `tests/browser_e2e.rs`（真实无头 Edge + `tests/fixtures/fake-platform.html`：预检脚本三种命中、`Input.insertText` 后失焦回读、按钮状态、闸门授权、真实提交 → 平台「已提交：8」、操作顺序 fill→submit）与 `tests/browser_flow.rs`（真实 `GradingApp` + 本地模拟 AI + 无头 Edge 的完整流程到 `UNKNOWN_HALT`、写盘、放行、账本拒绝重复卷面）。`services/cdp.rs::launch_browser` 在 `GRADING_EXAM_BROWSER_HEADLESS=1` 时追加无头参数。
+- 测试：新增 `tests/browser_e2e.rs`（真实无头 Edge + `tests/fixtures/fake-platform.html`：预检脚本三种命中、`Input.insertText` 后失焦回读、按钮状态、闸门授权、真实提交 → 平台「已提交：8」、操作顺序 fill→submit）与 `tests/browser_flow.rs`（真实 `GradingApp` + 本地模拟 AI + 无头 Edge 的完整流程到 `UNKNOWN_HALT`、写盘、放行、账本拒绝重复卷面）。`services/cdp.rs::launch_browser` 在 `STARPAPER_BROWSER_HEADLESS=1` 时追加无头参数。
 - 仍未做：`auto_orchestrator.rs`、`picker.rs`、`locator.rs`、`platform_presets.rs`、`dom_probe.rs`、`adapters/` 仍是空占位；页面结构改版检测、`selector.rs` 迷你 DOM 测试夹具、`quality.rs` 测试、`autoloop.rs` 其余用例、真实平台验证、egui 回退移除都未做。界面顶部说明保留"页面改版检测尚未接入；也未在真实阅卷平台上验证过"。

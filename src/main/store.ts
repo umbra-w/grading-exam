@@ -84,7 +84,7 @@ let store: Store<PersistedSchema> | null = null;
 function getStore(): Store<PersistedSchema> {
   if (!store) {
     store = new Store<PersistedSchema>({
-      name: 'grading-exam',
+      name: 'starpaper',
       // 仅在便携/显式指定时传 cwd；为 undefined 时 electron-store 用自己的默认
       // 位置（userData）。刻意不自己拼一个默认路径 —— 那会绕过它的默认行为，
       // 将来它换位置我们不会跟着走。
@@ -264,7 +264,7 @@ export function deleteExam(id: string): { ok: boolean; error?: string } {
 }
 
 export function getStorePath(): string {
-  // ★ 便携模式下 electron-store 拼出来的是 `D:/App/data\grading-exam.json`
+  // ★ 便携模式下 electron-store 拼出来的是 `D:/App/data\starpaper.json`
   //   （传入的 cwd 用了正斜杠，它自己补的是反斜杠）。混用分隔符的路径
   //   用户复制出来会以为写错了，所以统一规范化成当前平台的原生形式。
   return path.normalize(getStore().path);

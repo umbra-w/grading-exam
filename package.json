@@ -1,11 +1,11 @@
 {
-  "name": "grading-exam",
+  "name": "starpaper",
   "version": "0.2.0",
-  "description": "Grading_exam · 桌面端 AI 智能阅卷助手与答题卡批改系统",
+  "description": "StarPaper · 桌面端 AI 智能阅卷助手与答题卡批改系统",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "author": "Grading_exam contributors",
+  "author": "StarPaper contributors",
   "main": "./out/main/index.cjs",
   "engines": {
     "node": ">=20.19.0"
@@ -23,7 +23,7 @@
     "smoke": "electron --no-sandbox scripts/smoke-main.cjs",
     "dist": "npm run icon && npm run build && electron-builder --win --x64",
     "fixtures": "python -m http.server 8000 --bind 127.0.0.1 --directory tests/fixtures",
-    "validate:dataset": "python scripts/validate_dataset.py ../Grading_exam_research/标注模板_测试集.csv",
+    "validate:dataset": "python scripts/validate_dataset.py ../StarPaper_research/标注模板_测试集.csv",
     "migrate:dataset": "python scripts/migrate_dataset.py --dry-run",
     "metrics:selftest": "python scripts/eval/metrics.py selftest",
     "eval:selftest": "python scripts/eval/run_eval.py --selftest",
@@ -67,9 +67,9 @@
     "zustand": "^5.0.16"
   },
   "build": {
-    "appId": "io.github.grading-exam.app",
-    "productName": "Grading_exam",
-    "copyright": "Copyright © 2026 Grading_exam contributors",
+    "appId": "io.github.starpaper.app",
+    "productName": "StarPaper",
+    "copyright": "Copyright © 2026 StarPaper contributors",
     "directories": {
       "output": "release",
       "buildResources": "build"

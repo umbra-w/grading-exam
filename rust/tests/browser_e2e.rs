@@ -1,11 +1,11 @@
 //! 真实浏览器端到端测试：在无头 Edge/Chrome 里打开本地假阅卷平台，
 //! 验证提交闸门实际用到的页面脚本（预检、失焦回读、按钮状态）与五道闸门、真实填分和提交。
 
-use grading_exam::core::submit_guard::{GuardDenyReason, GuardProbe, GuardState, TransactionalSubmitGuard};
-use grading_exam::model::BrowserKernel;
-use grading_exam::services::browser::{blur_readback_js, button_state_js, probe_point_js};
-use grading_exam::services::cdp::{self, CdpClient};
-use grading_exam::ui::panels::browser::content_token;
+use starpaper::core::submit_guard::{GuardDenyReason, GuardProbe, GuardState, TransactionalSubmitGuard};
+use starpaper::model::BrowserKernel;
+use starpaper::services::browser::{blur_readback_js, button_state_js, probe_point_js};
+use starpaper::services::cdp::{self, CdpClient};
+use starpaper::ui::panels::browser::content_token;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::net::TcpListener;

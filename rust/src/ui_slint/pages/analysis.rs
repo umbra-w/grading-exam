@@ -215,7 +215,7 @@ mod tests {
     const DANGER_SOFT: [u8; 3] = [0xFB, 0xE7, 0xE4];
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("grading-exam-slint-analysis-{tag}-{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("starpaper-slint-analysis-{tag}-{}", now_ms()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

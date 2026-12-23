@@ -191,7 +191,7 @@ const previewExamSummary = {
   updatedAt: previewExam.updatedAt,
 };
 
-window.gradingExam = {
+window.starPaper = {
   getSettings: async () => ({
     ai: {
       provider: 'deepseek',
@@ -233,10 +233,10 @@ window.gradingExam = {
     electron: '45.0.0',
     node: '24.11.0',
     chrome: '140.0.0',
-    storePath: 'C:\\Users\\PREVIEW\\AppData\\Roaming\\Grading_exam\\config.json',
+    storePath: 'C:\\Users\\PREVIEW\\AppData\\Roaming\\StarPaper\\config.json',
   }),
   getLogHistory: async () => [
-    { ts: now - 5200, level: 'info', message: '应用启动 · Grading_exam 0.1.0' },
+    { ts: now - 5200, level: 'info', message: '应用启动 · StarPaper 0.1.0' },
     { ts: now - 4800, level: 'info', message: '已加载设置：模型 deepseek-v4，温度 0.20' },
     { ts: now - 4100, level: 'ok', message: '已打开阅卷窗口：https://YOUR_PLATFORM/exam/123' },
     { ts: now - 3600, level: 'warn', message: '元素拾取：题目区域尚未拾取，请先在页面上点击目标位置' },

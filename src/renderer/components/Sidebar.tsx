@@ -34,7 +34,7 @@ export function Sidebar(): JSX.Element {
       <div className="brand">
         <div className="name">
           <span className="mark" />
-          <span>Grading_exam</span>
+          <span>StarPaper</span>
         </div>
         <small>AI 智能阅卷助手</small>
       </div>

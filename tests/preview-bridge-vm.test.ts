@@ -2,12 +2,12 @@
  * 预览假桥的**真实求值**校验（补充 preview-parity.test.ts 的源码正则法）。
  *
  * 为什么必须补这一层：源码正则只能看"某个键名出现在哪一行"，
- * 无法判断它是不是**真的挂在 window.gradingExam 上**。
+ * 无法判断它是不是**真的挂在 window.starPaper 上**。
  * 实测踩过：autoStart/autoStop/autoConfirm 被误粘进 compareObjective 的
- * 返回对象内部（缩进同样是 2 空格），正则判绿、预览里 window.gradingExam.autoStart
+ * 返回对象内部（缩进同样是 2 空格），正则判绿、预览里 window.starPaper.autoStart
  * 却是 undefined —— 点了就崩。
  *
- * 这里用 vm 在最小桩里 **真的执行** preview-api.js，取 Object.keys(window.gradingExam)，
+ * 这里用 vm 在最小桩里 **真的执行** preview-api.js，取 Object.keys(window.starPaper)，
  * 并注入"嵌套错位"变体验证检测器会红（验证器本身必须被验证）。
  */
 import { describe, it, expect } from 'vitest';
@@ -38,8 +38,8 @@ function evalPreview(src: string): Record<string, unknown> {
   sandbox.window = win;
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox, { filename: 'preview-api.js' });
-  const api = win.gradingExam;
-  if (!api || typeof api !== 'object') throw new Error('window.gradingExam 未定义');
+  const api = win.starPaper;
+  if (!api || typeof api !== 'object') throw new Error('window.starPaper 未定义');
   return api as Record<string, unknown>;
 }
 
