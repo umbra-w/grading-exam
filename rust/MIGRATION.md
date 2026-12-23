@@ -84,8 +84,10 @@ egui 版在控件质感和图标上达不到要求，改为 Slint 1.19（软件�
   Rust 侧 `src/ui_slint/mod.rs` 负责启动与定时器，`src/ui_slint/pages/*.rs` 每页提供 `bind` / `enter` / `tick`。
 - **复用**：各页面直接调用原有业务函数；egui 面板文件里少量私有函数改为 `pub(crate)` 供 Slint 页面复用
   （`panels::{browser, exam, paper, sheet, single}` 各几行），未重写算法。
-- **图标**：`tools/make_icon.py` 生成 `assets/icon.ico`、`assets/icon.png`、三种风格的应用图标与八个线性导航图标；
-  `build.rs` 用 windres 把图标嵌入 exe。
+- **图标**：按 Freeicon 的 flat / two-color 合集思路制作——主题渐变圆形底板 + Freeicon「机器人 填充」
+  （作者 Dave Gandy，个人及商业用途免费，无需署名）白色剪影，来源与许可见 `tools/assets/robot-fill.md`。
+  `tools/make_icon.py` 生成 `assets/icon.{ico,png,svg}`、`ui/icons/logo-{indigo,azure,violet}.{png,svg}`
+  与八个线性导航图标；侧栏 Logo 直接加载 PNG，`build.rs` 用 windres 把图标嵌入 exe。
 - **顺带修正的问题**：
   - `services/cdp.rs` 读取调试端口时等连接关闭导致必然超时（真实 Edge 上发现），改为按 `Content-Length` 读取。
   - `core/paper_entry.rs` 缺分的题现在带 `pending` 标记，导出件显示「待评」而不是「0」。
