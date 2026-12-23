@@ -23,7 +23,7 @@ Write-Host "  尺寸 ${w}×${h}"
 if ($w -ne 256 -or $h -ne 256) { $fail += "icon.png 不是 256×256（实际 ${w}×${h}）" }
 
 $total = $w * $h
-$transparent = 0; $dark = 0; $yellow = 0; $white = 0; $other = 0
+$transparent = 0; $dark = 0; $yellow = 0; $white = 0; $bg = 0; $other = 0
 for ($y = 0; $y -lt $h; $y++) {
     for ($x = 0; $x -lt $w; $x++) {
         $c = $bmp.GetPixel($x, $y)
@@ -33,6 +33,7 @@ for ($y = 0; $y -lt $h; $y++) {
         if ($lum -lt 105) { $dark++ }
         elseif ($r -gt 165 -and $g -gt 130 -and $b -lt 160 -and ($r - $b) -gt 40) { $yellow++ }
         elseif ($r -gt 215 -and $g -gt 215 -and $b -gt 215) { $white++ }
+        elseif (($b - $g) -gt 15 -and ($b - $r) -gt 10 -and $lum -gt 110) { $bg++ }
         else { $other++ }
     }
 }
@@ -41,6 +42,7 @@ Write-Host ("  透明      {0,7} px  {1,6}%" -f $transparent, (Share $transparen
 Write-Host ("  深色描边  {0,7} px  {1,6}%" -f $dark, (Share $dark))
 Write-Host ("  黄色星星  {0,7} px  {1,6}%" -f $yellow, (Share $yellow))
 Write-Host ("  白色纸面  {0,7} px  {1,6}%" -f $white, (Share $white))
+Write-Host ("  蓝紫底板  {0,7} px  {1,6}%" -f $bg, (Share $bg))
 Write-Host ("  其它过渡  {0,7} px  {1,6}%" -f $other, (Share $other))
 
 # 1. 四角透明、中心不透明
@@ -54,7 +56,8 @@ if ($centerA -lt 200) { $fail += '中心透明（图稿没画上）' }
 if ((Share $dark) -lt 5) { $fail += "深色描边占比过低（$(Share $dark)%）" }
 if ((Share $yellow) -lt 1) { $fail += "黄色星星占比过低（$(Share $yellow)%）" }
 if ((Share $white) -lt 25) { $fail += "白色纸面占比过低（$(Share $white)%）" }
-if ((Share $transparent) -lt 15) { $fail += "透明区域过少（$(Share $transparent)%）—— 外侧白底可能没去干净" }
+if ((Share $bg) -lt 25) { $fail += "圆角底板占比过低（$(Share $bg)%）—— 底板可能没画上" }
+if ((Share $transparent) -lt 15) { $fail += "透明区域过少（$(Share $transparent)%）—— 圆角外应透明" }
 $bmp.Dispose()
 
 # 3. ICO 多尺寸与 build 副本一致
@@ -98,5 +101,5 @@ if ($fail.Count) {
     $fail | ForEach-Object { Write-Host "    · $_" }
     exit 1
 }
-Write-Host "`n  ✓ 图标通过：透明底、深色描边、黄色星星、纸面占比正常、ICO 多尺寸、三套主题 Logo 齐全"
+Write-Host "`n  ✓ 图标通过：圆角方形透明底、蓝紫底板、深色描边、黄色星星、纸面占比正常、ICO 多尺寸、三套主题 Logo 齐全"
 exit 0

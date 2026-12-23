@@ -1,22 +1,25 @@
 """生成 StarPaper 应用图标、三种主题的 Logo 与导航图标。
 
-应用图标直接使用用户提供的图稿：rust/tools/assets/icon-art.png
+应用图标使用用户提供的图稿：rust/tools/assets/icon-art.png
 （纸页折角 + 黄色星星的手绘风格图，已裁切、去外侧白底，内容不做改动）。
-本脚本只做：按高度铺满放入 1024×1024 透明方形母版、缩放到各尺寸、拼多尺寸 ICO；
-同时导出三套主题的侧栏 Logo（同一图稿）与八个线性导航图标。
+为符合现代桌面图标的比例：外面加 1024×1024 圆角方形底板（四周留 10/256 透明边、圆角约 23%），
+图稿不再撑满高度，而是缩放到 80% 高、水平居中，让整体轮廓是协调的圆角方形。
+三种主题只换底板渐变：靛墨（蓝紫）、黛蓝（天蓝）、绛紫（淡紫）。图稿本身不变。
 
 运行：python rust/tools/make_icon.py
-依赖：Pillow。无需浏览器或外部渲染器。
+依赖：Python + Pillow + numpy。
 """
 
 from __future__ import annotations
 
 import base64
 import io
+import math
 import struct
 from pathlib import Path
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
@@ -28,22 +31,94 @@ ART = ROOT / "tools" / "assets" / "icon-art.png"
 for d in (ICON_DIR, ASSET_DIR, BUILD_ICON_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-STYLES = ("indigo", "azure", "violet")
+# 主题 → 圆角底板的渐变起止色（左上 → 右下）
+STYLES = {
+    "indigo": ("#A8C0FF", "#9C98F3"),
+    "azure": ("#9BD3FF", "#7AA9FF"),
+    "violet": ("#D2B8FF", "#B396FF"),
+}
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
 MASTER_SIZE = 1024
 LOGO_SIZE = 128
+# 构图标尺（按 1024 画布）
+MARGIN = 40          # 底板四周透明边（折到 256 约 10px）
+RADIUS = 236         # 底板圆角（约 23%）
+ART_HEIGHT = 0.80    # 图稿高度占画布比例
 
 
-def build_master() -> Image.Image:
-    """把图稿按高度放进透明方形母版（左右保留空白，不拉伸变形）。"""
+def rounded_mask(size: int, box: tuple[int, int, int, int], radius: int) -> Image.Image:
+    """用 4 倍超采样画圆角矩形蒙版并缩回，保证边缘平滑。"""
+    ss = 4
+    big = Image.new("L", (size * ss, size * ss), 0)
+    d = ImageDraw.Draw(big)
+    x0, y0, x1, y1 = box
+    d.rounded_rectangle([x0 * ss, y0 * ss, x1 * ss, y1 * ss], radius=radius * ss, fill=255)
+    return big.resize((size, size), Image.LANCZOS)
+
+
+def build_tile(name: str, size: int = MASTER_SIZE) -> Image.Image:
+    """圆角渐变底板 + 柔和投影 + 居中的用户图稿。"""
+    g0, g1 = STYLES[name]
+    c0 = np.array([int(g0[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
+    c1 = np.array([int(g1[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
+
+    # 对角渐变
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+    t = (xx + yy) / (2.0 * (size - 1))
+    bg = c0[None, None, :] * (1 - t[:, :, None]) + c1[None, None, :] * t[:, :, None]
+
+    # 左上角柔和受光
+    ox, oy = size * 0.30, size * 0.20
+    rad = size * 0.58
+    dist = np.sqrt((xx - ox) ** 2 + (yy - oy) ** 2) / rad
+    glow = np.clip(1.0 - dist, 0.0, 1.0) ** 2 * 0.16
+    bg = bg * (1 - glow[:, :, None]) + 255.0 * glow[:, :, None]
+    bg = np.clip(bg, 0, 255).astype(np.uint8)
+
+    tile = Image.fromarray(bg).convert("RGBA")
+    mask = rounded_mask(size, (MARGIN, MARGIN, size - MARGIN, size - MARGIN), RADIUS)
+    tile.putalpha(mask)
+
+    # 内描边高光（让圆角边缘更精致）
+    ss = 4
+    rim = Image.new("L", (size * ss, size * ss), 0)
+    rd = ImageDraw.Draw(rim)
+    inset = 4
+    rd.rounded_rectangle(
+        [(MARGIN + inset) * ss, (MARGIN + inset) * ss, (size - MARGIN - inset) * ss, (size - MARGIN - inset) * ss],
+        radius=(RADIUS - inset) * ss,
+        outline=255,
+        width=4 * ss,
+    )
+    rim = rim.resize((size, size), Image.LANCZOS)
+    rim_layer = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    rim_layer.putalpha(rim.point(lambda v: int(v * 0.45)))
+    # 只保留底板内部的描边
+    rim_alpha = Image.composite(rim_layer.getchannel("A"), Image.new("L", (size, size), 0), mask)
+    rim_layer.putalpha(rim_alpha)
+    tile = Image.alpha_composite(tile, rim_layer)
+
+    # 图稿：缩放到 80% 高并居中，不拉伸
     art = Image.open(ART).convert("RGBA")
-    margin = 20
-    ratio = min((MASTER_SIZE - 2 * margin) / art.width, (MASTER_SIZE - 2 * margin) / art.height)
+    target_h = int(size * ART_HEIGHT)
+    ratio = target_h / art.height
     nw, nh = round(art.width * ratio), round(art.height * ratio)
-    resized = art.resize((nw, nh), Image.LANCZOS)
-    master = Image.new("RGBA", (MASTER_SIZE, MASTER_SIZE), (0, 0, 0, 0))
-    master.alpha_composite(resized, ((MASTER_SIZE - nw) // 2, (MASTER_SIZE - nh) // 2))
-    return master
+    art_s = art.resize((nw, nh), Image.LANCZOS)
+    ax, ay = (size - nw) // 2, (size - nh) // 2
+
+    # 柔和投影（深靛蓝，偏移向下）
+    sh = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    sh_alpha = art_s.getchannel("A").point(lambda v: int(v * 0.30))
+    sh_color = Image.new("RGBA", (nw, nh), (24, 28, 86, 0))
+    sh_color.putalpha(sh_alpha)
+    sh.alpha_composite(sh_color, (ax, ay + int(size * 0.016)))
+    sh = sh.filter(ImageFilter.GaussianBlur(size * 0.014))
+    # 投影裁到底板内
+    sh_a = Image.composite(sh.getchannel("A"), Image.new("L", (size, size), 0), mask)
+    sh.putalpha(sh_a)
+    tile = Image.alpha_composite(tile, sh)
+    tile.alpha_composite(art_s, (ax, ay))
+    return tile
 
 
 def write_ico(path: Path, png_bytes: dict[int, bytes]) -> None:
@@ -84,7 +159,16 @@ def main() -> None:
     if not ART.exists():
         raise SystemExit(f"缺少图标图稿：{ART}")
 
-    master = build_master()
+    # 三套主题：靛墨同时作为默认应用图标 + ICO
+    masters: dict[str, Image.Image] = {}
+    for name in STYLES:
+        masters[name] = build_tile(name)
+        logo = masters[name].resize((LOGO_SIZE, LOGO_SIZE), Image.LANCZOS)
+        logo_bytes = png_bytes(logo)
+        (ICON_DIR / f"logo-{name}.png").write_bytes(logo_bytes)
+        (ICON_DIR / f"logo-{name}.svg").write_text(embedded_svg(logo_bytes, LOGO_SIZE), encoding="utf-8")
+
+    master = masters["indigo"]
     frames = {s: master.resize((s, s), Image.LANCZOS) for s in sorted(set(ICON_SIZES) | {256})}
 
     # 应用主图标 + 旧版 Electron 构建图标
@@ -94,14 +178,6 @@ def main() -> None:
     png_map = {s: png_bytes(frames[s]) for s in ICON_SIZES}
     write_ico(ASSET_DIR / "icon.ico", png_map)
     write_ico(BUILD_ICON_DIR / "icon.ico", png_map)
-
-    # 三套主题的侧栏 Logo：图稿本身配色独立于主题，三份保持一致（PNG 供 Slint 直接加载）
-    logo = master.resize((LOGO_SIZE, LOGO_SIZE), Image.LANCZOS)
-    logo_bytes = png_bytes(logo)
-    logo_svg = embedded_svg(logo_bytes, LOGO_SIZE)
-    for name in STYLES:
-        (ICON_DIR / f"logo-{name}.png").write_bytes(logo_bytes)
-        (ICON_DIR / f"logo-{name}.svg").write_text(logo_svg, encoding="utf-8")
 
     # 导航图标沿用 1.8px 线性风格
     nav_icon(

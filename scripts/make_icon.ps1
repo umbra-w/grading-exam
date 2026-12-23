@@ -1,8 +1,9 @@
 # 生成 StarPaper 应用图标与导航图标。
 #
-# 应用图标直接使用用户提供的图稿：rust/tools/assets/icon-art.png
+# 应用图标使用用户提供的图稿：rust/tools/assets/icon-art.png
 # （纸页折角 + 黄色星星的手绘风格图，已裁切、去外侧白底；来源见 rust/tools/assets/icon-art.md）。
-# 本脚本只做缩放、拼多尺寸 ICO 与导出侧栏 Logo，不再重绘图形。
+# 本脚本把图稿按 80% 高度居中放进圆角方形渐变底板（三套主题各一色），
+# 再缩放、拼多尺寸 ICO 与导出侧栏 Logo，不重绘图稿内容。
 #
 # 一次生成：
 #   rust/assets/icon.{png,ico,svg}                Rust 桌面版（Slint / exe 资源）
