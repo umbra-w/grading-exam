@@ -23,8 +23,26 @@ fn main() {
         let icon = manifest.join("assets/icon.ico");
         if icon.exists() {
             println!("cargo:rerun-if-changed={}", icon.display());
+            let mut rc_text = format!(
+                "1 ICON \"{}\"\n",
+                icon.display().to_string().replace('\\', "\\\\")
+            );
+            // B 版笑眼星猫任务栏图标（按任务栏背景命名）：3 = 深色任务栏，4 = 浅色任务栏
+            for (id, file) in [
+                (3, "assets/taskbar-dark.ico"),
+                (4, "assets/taskbar-light.ico"),
+            ] {
+                let p = manifest.join(file);
+                if p.exists() {
+                    println!("cargo:rerun-if-changed={}", p.display());
+                    rc_text.push_str(&format!(
+                        "{id} ICON \"{}\"\n",
+                        p.display().to_string().replace('\\', "\\\\")
+                    ));
+                }
+            }
             let rc = out.join("starpaper.rc");
-            std::fs::write(&rc, format!("1 ICON \"{}\"\n", icon.display().to_string().replace('\\', "\\\\"))).unwrap();
+            std::fs::write(&rc, rc_text).unwrap();
             let (mut cmd, artifact) = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
                 let res = out.join("starpaper.res");
                 let mut cmd = Command::new("rc.exe");

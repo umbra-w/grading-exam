@@ -83,9 +83,76 @@ fn log_text(app: &GradingApp) -> String {
     }).collect::<Vec<_>>().join("\n")
 }
 
+#[cfg(windows)]
+fn taskbar_icon_resource() -> u16 {
+    // 对齐 Koa 的 SystemUsesLightTheme 读取策略：
+    // 0 = 深色任务栏 -> 资源 3 (taskbar-dark.ico，奶白猫)
+    // 非 0 = 浅色任务栏 -> 资源 4 (taskbar-light.ico，深色猫)
+    // 读取失败 -> 资源 1 (通用描边版 icon.ico)
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut u8,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+    let sub_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
+    let mut light: u32 = 1;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub_key.as_ptr(),
+            value_name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut light as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        1
+    } else if light == 0 {
+        3
+    } else {
+        4
+    }
+}
+
+#[cfg(windows)]
+fn apply_taskbar_icon(ui: &AppWin, resource: u16) -> bool {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    use winit::platform::windows::{IconExtWindows, WindowExtWindows};
+    let icon = winit::window::Icon::from_resource(resource, Some((48, 48).into()))
+        .or_else(|_| winit::window::Icon::from_resource(1, Some((48, 48).into())));
+    let Ok(icon) = icon else { return false };
+    ui.window()
+        .with_winit_window(|win| win.set_taskbar_icon(Some(icon)))
+        .is_some()
+}
+
 /// 启动 Slint 主窗口。
 pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
     let ui = AppWin::new()?;
+    #[cfg(windows)]
+    let mut current_taskbar_res: u16 = 0;
+    #[cfg(windows)]
+    {
+        let res = taskbar_icon_resource();
+        if apply_taskbar_icon(&ui, res) {
+            current_taskbar_res = res;
+        }
+    }
     ui.set_page(Page::default_index());
     if let Ok(key) = std::env::var("STARPAPER_START_PAGE") {
         if let Some(i) = Page::index_of(key.trim()) {
@@ -197,6 +264,24 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
             }
         });
     }
+
+    // Windows 任务栏图标跟随 SystemUsesLightTheme 自动切换（独立于应用内深浅主题）。
+    #[cfg(windows)]
+    let _shell_timer = {
+        let timer = slint::Timer::default();
+        let weak = ui.as_weak();
+        timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || {
+            let next = taskbar_icon_resource();
+            if next == current_taskbar_res {
+                return;
+            }
+            let Some(ui) = weak.upgrade() else { return };
+            if apply_taskbar_icon(&ui, next) {
+                current_taskbar_res = next;
+            }
+        });
+        timer
+    };
 
     ui.run()
 }

@@ -88,3 +88,22 @@ cargo build --release -> Finished; starpaper.exe = 13.82 MB
 - UI 复刻仍缺：像素级截图回归（需可用的桌面会话与视觉对比）；悬浮条模式；原版课件级控件细节（egui 自绘无法逐像素一致）。
 
 详细对照、已知差异与后续优先级见 `rust/MIGRATION.md` 与 `rust/README.md`。
+
+星猫图标采用 B 版笑眼、透明底、深色轮廓和蓝色折角（rust/assets/icon.svg:1–6）。Slint 使用 256 px PNG（rust/ui/app.slint:54），Windows 使用 10 档 ICO（rust/build.rs:23）。Pillow 解码核对 16–256 px 全部通过，windres 编译通过。未重编应用。
+
+## Windows 任务栏图标交接（B 版笑眼星猫）
+
+**已接入运行时切换，待浅/深色任务栏肉眼验收。** 图稿已确认，两个 ICO 均通过 Pillow 10 档尺寸、透明角和主体颜色检查。`rust/build.rs` 已嵌入资源 `1`（通用描边 `icon.ico`）、`3`（`taskbar-dark.ico`）、`4`（`taskbar-light.ico`），`rust/src/ui_slint/mod.rs` 按 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme` 在启动与每 2 秒轮询时调用 `winit::window::WindowExtWindows::set_taskbar_icon`（读取失败沿用资源 `1`；应用内主题切换不影响任务栏图标）。保留 `rust/ui/app.slint:54` 窗口图标与 `:117` 侧栏 Logo 不变。
+
+![上排浅色任务栏，下排深色任务栏](taskbar-preview.png)
+
+| Windows 任务栏 | 资源 | 外观 |
+|---|---|---|
+| 浅色 | [taskbar-light.ico](../rust/assets/taskbar-light.ico) | 深色猫，奶白笑眼 |
+| 深色 | [taskbar-dark.ico](../rust/assets/taskbar-dark.ico) | 奶白猫，深色笑眼 |
+
+文件名按任务栏背景命名。两版均为透明底、无描边、蓝色折角。保留 EXE 的通用描边版（rust/build.rs:23），窗口图标和侧栏 Logo 维持原样（rust/ui/app.slint:54、117）。
+
+接入默认 Slint 界面（rust/src/main.rs:9–12，rust/src/ui_slint/mod.rs:87–88、201）。在 Windows 下按 SystemUsesLightTheme 选择图标，启动与系统主题变化时更新任务栏。读取失败时沿用通用图标。项目已有 winit 支持（rust/Cargo.toml:17）。可参考 Koa v0.5.1 的 crates/panel/src/main.rs:618、705–717、894–912。
+
+验收时分别在浅色和深色任务栏启动，再保持应用运行并来回切换 Windows 系统主题。核对任务栏与上图一致。单独改变应用主题时，任务栏图标应保持不变。
