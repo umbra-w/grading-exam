@@ -21,5 +21,6 @@ pub mod picker;
 pub mod locator;
 pub mod selector;
 pub mod platform_presets;
+pub mod privacy_vault;
 pub mod dom_probe;
 pub mod adapters;
