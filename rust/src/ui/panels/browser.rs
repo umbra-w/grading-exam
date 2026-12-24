@@ -2,7 +2,8 @@
 //! 驱动系统 Chrome/Edge + 原生 CDP；相对 Electron 版是简化流程（安全闸门、OOPIF 拾取、平台改版检测未移植），界面如实标注。
 
 use crate::model::*;
-use crate::core::geometry::{FillVerdict, classify_error, verify_filled_value};
+use crate::core::auto_orchestrator::{self, AutoState};
+use crate::core::geometry::{FillVerdict, classify_error, throttled_delay, verify_filled_value};
 use crate::core::submit_guard::{GuardProbe, GuardState, TransactionalSubmitGuard};
 use crate::services::ai;
 use crate::services::browser::{BrowserCommand, BrowserEvent, BrowserHandle};
@@ -148,6 +149,10 @@ pub struct BrowserState {
     pub next_sample: Option<String>,
     /// 点击提交后等待确认换卷的截止时间
     pub wait_next_deadline: Option<Instant>,
+    /// 连续阅卷状态机（提供模式守卫、开工前缺项校验、跨份 submitted_ids/last_submitted_id）
+    pub orchestrator: Option<AutoState>,
+    /// 轻量随机源状态，供节流 ±20% 抖动使用
+    pub rng_state: u64,
 }
 
 /// 视口截图与它的 CSS 尺寸。截图是设备像素，尺寸是 CSS 像素，两者之比即 devicePixelRatio。
@@ -208,6 +213,8 @@ impl BrowserState {
             last_action_at: None,
             next_sample: None,
             wait_next_deadline: None,
+            orchestrator: None,
+            rng_state: (now_ms().max(1) as u64) ^ 0x9e37_79b9_7f4a_7c15,
         }
     }
 }
@@ -268,7 +275,22 @@ pub(crate) fn stop_auto(app: &mut GradingApp, reason: &str) {
     app.browser.pending_fill = None;
     app.browser.awaiting_fill = false;
     app.browser.awaiting_submit = false;
+    if let Some(st) = app.browser.orchestrator.take() {
+        let _ = auto_orchestrator::stop_auto_state(st);
+    }
     app.log(LogLevel::Warn, format!("连续阅卷停止：{reason}"));
+}
+
+fn next_rng(app: &mut GradingApp) -> f64 {
+    let mut x = app.browser.rng_state;
+    if x == 0 {
+        x = 0x9e37_79b9_7f4a_7c15;
+    }
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    app.browser.rng_state = x;
+    ((x >> 11) as f64) / ((1u64 << 53) as f64)
 }
 
 /// 卷面内容指纹：对解码后的像素算 SHA-256，同一张图不同编码也得到同一个令牌。
@@ -314,11 +336,17 @@ pub fn release_guard_halt(app: &mut GradingApp) {
     }
 }
 
-/// 按「操作间隔」排定下一步浏览器动作。距上一次动作不足间隔时延后执行。
+/// 按「操作间隔」排定下一步浏览器动作（叠加 ±20% 随机抖动，复用 `geometry::throttled_delay`）。
 pub(crate) fn schedule(app: &mut GradingApp, d: Deferred) {
     let now = Instant::now();
+    let delay = if app.browser.throttle_ms > 0 {
+        let r = next_rng(app);
+        throttled_delay(app.browser.throttle_ms, auto_orchestrator::THROTTLE_JITTER, || r)
+    } else {
+        0
+    };
     let due = match app.browser.last_action_at {
-        Some(t) if app.browser.throttle_ms > 0 => t + Duration::from_millis(app.browser.throttle_ms),
+        Some(t) if delay > 0 => t + Duration::from_millis(delay),
         _ => now,
     };
     if due > now {
@@ -439,6 +467,16 @@ fn handle_next_sample(app: &mut GradingApp, b64: &str) {
             }
             app.browser.guard_step = GuardStep::None;
             app.browser.wait_next_deadline = None;
+            // 记录到 orchestrator 跨份幂等集合
+            if let Some(st) = app.browser.orchestrator.as_mut() {
+                let id = app.browser.guard_token.clone();
+                if !id.is_empty() {
+                    if !st.submitted_ids.contains(&id) {
+                        st.submitted_ids.push(id.clone());
+                    }
+                    st.last_submitted_id = id;
+                }
+            }
             if !stable.ok {
                 // 换到了新卷，但这张新卷的指纹已经在已提交账本里：不再处理它
                 let detail = stable.detail.unwrap_or_else(|| "下一份卷无法确认".into());
@@ -551,9 +589,31 @@ pub fn request_submit(app: &mut GradingApp) {
 }
 
 /// 开始一轮（`looping = true` 为连续阅卷，`false` 为只批当前这份）：
-/// 清空计数，然后截取题目区域。
+/// 先经 `auto_orchestrator::missing_picks` 做开工前校验，再初始化状态机并截取题目区域。
 pub fn start_cycle(app: &mut GradingApp, looping: bool) {
-    app.browser.loop_active = looping;
+    let missing = auto_orchestrator::missing_picks(&app.browser.snapshot.picks, app.browser.mode);
+    if !missing.is_empty() {
+        let labels = missing.iter().map(|m| m.label()).collect::<Vec<_>>().join("、");
+        let msg = format!("缺少必要拾取项：{labels}。请先完成拾取再启动。");
+        app.browser.last_error = Some(msg.clone());
+        app.log(LogLevel::Error, msg.clone());
+        app.toast(false, msg);
+        return;
+    }
+    let cfg = AutoGradeConfig {
+        page_url: app.browser.snapshot.url.clone(),
+        kernel: app.browser.kernel,
+        mode: app.browser.mode,
+        question_id: "当前题".to_string(),
+        question: app.browser.question.clone(),
+        picks: app.browser.snapshot.picks.clone(),
+        throttle_ms: app.browser.throttle_ms,
+        max_papers: app.browser.max_papers,
+        next_paper_timeout_ms: app.browser.next_timeout_ms,
+    };
+    let st = auto_orchestrator::initial_auto_state(cfg);
+    app.browser.orchestrator = Some(st);
+    app.browser.loop_active = looping && app.browser.mode != GradingMode::Trial;
     app.browser.handled = 0;
     app.browser.prev_shot_hash.clear();
     send_capture(app, ShotPurpose::Cycle);
@@ -653,24 +713,38 @@ fn apply_grade(app: &mut GradingApp, r: AICallResult) {
         app.persist();
     }
 
-    match app.browser.mode {
-        GradingMode::Standard => {
-            app.log(LogLevel::Ok, "standard 模式：只给出建议，不操作平台输入框");
-            app.browser.stage = Stage::Idle;
-            app.browser.loop_active = false;
-        }
-        _ => {
-            let text = format_score(grade.score);
-            app.browser.pending_fill = Some(PendingFill { score_text: text.clone(), decision: Some(decision), manual: false });
-            app.browser.guard_expected = text;
-            app.browser.guard_settled = None;
-            app.browser.verify_result = None;
-            app.browser.last_readback = None;
-            app.browser.last_error = None;
-            set_status(app, Stage::Filling);
-            // 闸门流程：先核对卷面没有变化（重新截图比对指纹），再做填分前预检
-            schedule(app, Deferred::VerifyBeforeFill);
-        }
+    // 任务完成提示图：安全停止整轮（对齐 auto_orchestrator）
+    if grade.paper_state == Some(PaperState::TaskFinished) {
+        stop_auto(app, "平台提示任务已完成，已安全停止");
+        app.toast(true, "平台提示任务已完成，已安全停止");
+        return;
+    }
+
+    // 图片质量不合格：拒绝填分（绝不能把「没评分」当 0 分填进平台）
+    if grade.ungradable == Some(true) {
+        let detail = grade.warnings.first().map(String::as_str).unwrap_or("图片质量不合格");
+        let msg = format!("拒绝填分：{detail}");
+        app.browser.last_error = Some(msg.clone());
+        stop_auto(app, &msg);
+        app.toast(false, msg);
+        return;
+    }
+
+    if !auto_orchestrator::mode_fills(app.browser.mode) {
+        app.log(LogLevel::Ok, "standard 模式：只给出建议，不操作平台输入框");
+        app.browser.stage = Stage::Idle;
+        app.browser.loop_active = false;
+    } else {
+        let text = format_score(grade.score);
+        app.browser.pending_fill = Some(PendingFill { score_text: text.clone(), decision: Some(decision), manual: false });
+        app.browser.guard_expected = text;
+        app.browser.guard_settled = None;
+        app.browser.verify_result = None;
+        app.browser.last_readback = None;
+        app.browser.last_error = None;
+        set_status(app, Stage::Filling);
+        // 闸门流程：先核对卷面没有变化（重新截图比对指纹），再做填分前预检
+        schedule(app, Deferred::VerifyBeforeFill);
     }
 }
 
@@ -953,24 +1027,29 @@ pub fn poll(app: &mut GradingApp) {
                     app.log(LogLevel::Ok, "手动填分完成并通过回读校验；提交前仍需在确认弹窗里确认");
                     continue;
                 }
-                match app.browser.mode {
-                    GradingMode::Trial => {
-                        app.log(LogLevel::Ok, "试运行模式：已填分并完成回读校验，绝不提交");
-                        app.browser.pending_fill = None;
-                        app.browser.loop_active = false;
-                        app.browser.stage = Stage::Idle;
+                // 单一提交守卫：只有 auto_orchestrator::mode_submits 为真（Top）才自动进入提交核对。
+                if auto_orchestrator::mode_submits(app.browser.mode) {
+                    app.browser.pending_fill = None;
+                    schedule(app, Deferred::VerifyBeforeSubmit);
+                } else {
+                    match app.browser.mode {
+                        GradingMode::Trial => {
+                            app.log(LogLevel::Ok, "试运行模式：已填分并完成回读校验，绝不提交");
+                            app.browser.pending_fill = None;
+                            app.browser.loop_active = false;
+                            app.browser.stage = Stage::Idle;
+                        }
+                        GradingMode::Steady => {
+                            let decision = app.browser.pending_fill.take().and_then(|p| p.decision);
+                            app.browser.confirm_steady = Some(decision);
+                            app.browser.stage = Stage::AwaitingConfirm;
+                            app.log(LogLevel::Info, "等待你确认是否提交这份分数");
+                        }
+                        _ => {
+                            app.browser.pending_fill = None;
+                            app.browser.stage = Stage::Idle;
+                        }
                     }
-                    GradingMode::Steady => {
-                        let decision = app.browser.pending_fill.take().and_then(|p| p.decision);
-                        app.browser.confirm_steady = Some(decision);
-                        app.browser.stage = Stage::AwaitingConfirm;
-                        app.log(LogLevel::Info, "等待你确认是否提交这份分数");
-                    }
-                    GradingMode::Top => {
-                        app.browser.pending_fill = None;
-                        schedule(app, Deferred::VerifyBeforeSubmit);
-                    }
-                    GradingMode::Standard => {}
                 }
             }
             BrowserEvent::Fingerprint { value, error } => {

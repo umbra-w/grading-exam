@@ -116,11 +116,12 @@ export component AppWin inherits Window {
                             y: (parent.height - self.height) / 2;
                             source: Theme.style == 1 ? @image-url("icons/logo-azure.png") : Theme.style == 2 ? @image-url("icons/logo-violet.png") : @image-url("icons/logo-indigo.png");
                         }
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 0px;
-                            Text { text: "StarPaper"; color: Theme.text; font-size: 15px; font-weight: 600; }
-                            Text { text: "AI 智能阅卷助手"; color: Theme.faint; font-size: 11.5px; }
+                        Text {
+                            text: "StarPaper";
+                            color: Theme.text;
+                            font-size: 15.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
                         }
                     }
                     Rectangle { height: 8px; }
@@ -142,7 +143,39 @@ export component AppWin inherits Window {
                         pressed => { root.navigate(i); }
                     }
                     Rectangle { vertical-stretch: 1; }
-                    // 设置固定在左下角，不与功能项混排
+                    // 控制台与设置固定在左下角，不再占用全局底栏。
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 9px;
+                        background: root.log-open ? Theme.accent-soft : log-hit.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 11px;
+                            Text {
+                                text: ">_";
+                                font-family: "Cascadia Mono";
+                                font-size: 11.5px;
+                                width: 18px;
+                                horizontal-stretch: 0;
+                                horizontal-alignment: center;
+                                color: root.log-open ? Theme.accent : Theme.faint;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: "控制台";
+                                font-size: 14px;
+                                font-weight: root.log-open ? 600 : 400;
+                                color: root.log-open ? Theme.accent-strong : Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        log-hit := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle-log(); }
+                        }
+                    }
                     NavItem {
                         icon: @image-url("icons/nav-settings.svg");
                         label: "设置";
@@ -246,23 +279,7 @@ export component AppWin inherits Window {
                 }
             }
 
-            // ───────────────────────── 状态栏
-            Rectangle {
-                height: 34px;
-                background: Theme.surface;
-                border-color: Theme.stroke;
-                border-width: 1px;
-                HorizontalLayout {
-                    padding-left: 28px;
-                    padding-right: 20px;
-                    spacing: 18px;
-                    Caption { text: "版本 " + root.version-text; }
-                    Caption { text: "拾取 " + root.pick-text; }
-                    Rectangle { horizontal-stretch: 1; }
-                    Caption { text: root.usage-text; }
-                    Btn { label: "控制台"; height: 24px; min-width: 60px; pressed => { root.toggle-log(); } }
-                }
-            }
+            // 已移除常驻底栏（版本 / 拾取 / 用量 属于低频或局部信息，控制台入口已移至侧栏左下角）。
         }
     }
 }

@@ -788,6 +788,28 @@ impl CdpClient {
         Ok(())
     }
 
+    /// `Ctrl+A` 全选按键参数（`modifiers: 2` = Ctrl，不带 `text` 避免插入字母 `a`）。
+    fn select_all_key_events() -> [Value; 2] {
+        [
+            json!({
+                "type": "keyDown",
+                "key": "a",
+                "code": "KeyA",
+                "windowsVirtualKeyCode": 65,
+                "nativeVirtualKeyCode": 65,
+                "modifiers": 2,
+            }),
+            json!({
+                "type": "keyUp",
+                "key": "a",
+                "code": "KeyA",
+                "windowsVirtualKeyCode": 65,
+                "nativeVirtualKeyCode": 65,
+                "modifiers": 2,
+            }),
+        ]
+    }
+
     /// 模拟一次按键：`keyDown` + `keyUp`，带 `windowsVirtualKeyCode` / `nativeVirtualKeyCode`。
     /// 支持 Enter、Tab、Esc、方向键、Backspace、Delete、Home/End/PageUp/PageDown、F1–F12、
     /// 空格与 ASCII 字母 / 数字 / 常见标点；不支持的键返回中文错误。
@@ -798,6 +820,17 @@ impl CdpClient {
         self.call("Input.dispatchKeyEvent", down)?;
         self.call("Input.dispatchKeyEvent", up)?;
         Ok(())
+    }
+
+    /// 全选并清空当前聚焦输入框（`Ctrl+A` + `Backspace`）。
+    ///
+    /// 对 `input[type="number"]`（如七天网络 5.0 分数框）同样有效——`el.select()` 在
+    /// 部分浏览器上对 number 输入框静默失效，直接 `insert_text` 会拼接成 `08`/`88`。
+    pub fn select_all_and_clear(&mut self) -> Result<(), String> {
+        for ev in Self::select_all_key_events() {
+            self.call("Input.dispatchKeyEvent", ev)?;
+        }
+        self.press_key("Backspace")
     }
 
     /// `Page.captureScreenshot`（PNG），返回图片的 base64 字符串（不含 `data:` 前缀）。
@@ -1526,6 +1559,13 @@ mod tests {
         assert_eq!(up["windowsVirtualKeyCode"], 13);
         assert!(up.get("text").is_none());
         assert!(up.get("unmodifiedText").is_none());
+
+        let [sa_down, sa_up] = CdpClient::select_all_key_events();
+        assert_eq!(sa_down["modifiers"], 2);
+        assert_eq!(sa_down["code"], "KeyA");
+        assert_eq!(sa_down["windowsVirtualKeyCode"], 65);
+        assert!(sa_down.get("text").is_none(), "Ctrl+A 不得带 text，避免插入字母 a");
+        assert_eq!(sa_up["modifiers"], 2);
 
         // 功能键 keyDown 不带 text
         let tab_down = key_event_params("Tab", true).unwrap();

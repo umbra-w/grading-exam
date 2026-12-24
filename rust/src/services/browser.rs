@@ -506,6 +506,9 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                     if focused != Value::Bool(true) {
                         return Err("找不到分数输入框，请重新拾取".into());
                     }
+                    // 对齐 Electron auto-runner：必须 Ctrl+A + Backspace 清空旧值，
+                    // 防止 input[type="number"] 上 el.select() 失效导致旧值拼接（如 08/88）。
+                    s.client.select_all_and_clear()?;
                     s.client.insert_text(&text)?;
                     let sel = serde_json::to_string(&selector).unwrap_or_else(|_| "\"\"".into());
                     let read = s.client.evaluate(
@@ -552,6 +555,7 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                 let res: Result<Option<String>, String> = (|| {
                     let s = session.as_mut().ok_or("浏览器尚未打开")?;
                     s.client.click(x, y)?;
+                    s.client.select_all_and_clear()?;
                     s.client.insert_text(&text)?;
                     // 回读当前获得焦点的输入框
                     let read = s.client.evaluate(
