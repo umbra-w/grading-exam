@@ -134,14 +134,10 @@ export component SingleView inherits Rectangle {
         height: parent.height;
         content-width: self.visible-width;
         VerticalLayout {
-            padding: 28px;
-            padding-top: 8px;
+            padding: 26px;
+            padding-top: 4px;
             spacing: 14px;
             alignment: start;
-
-            Note {
-                text: "客观题（选择 / 判断 / 填空）走本地比对：零网络、零 token、结果可复现。主观题（简答 / 计算 / 论述）走 AI 评分：消耗 token，返回置信度与复核建议。两条路径分开，是为了让你清楚每次操作花了什么。";
-            }
 
             HorizontalLayout {
                 spacing: 16px;
@@ -191,7 +187,7 @@ export component SingleView inherits Rectangle {
                                     }
                                 }
                                 Field {
-                                    label: "参考答案（客观题请填标准答案）";
+                                    label: "参考答案";
                                     height: 76px;
                                     MultiLine { text <=> SinglePage.reference-answer; placeholder: "完整的参考答案"; }
                                 }
@@ -237,7 +233,7 @@ export component SingleView inherits Rectangle {
                                         overflow: elide;
                                     }
                                 }
-                                Note { text: "支持 .txt / .md / .docx / 文字版 .pdf。扫描件 PDF 会被明确拒绝，不会返回空文本。也可以不选文件，直接在下面粘贴试卷文本。"; }
+                                Note { text: "支持 .txt / .md / .docx / 文字版 .pdf"; }
                                 MultiLine {
                                     height: 150px;
                                     text <=> SinglePage.raw-paper-text;
@@ -253,7 +249,6 @@ export component SingleView inherits Rectangle {
                                         pressed => { SinglePage.parse-paper(); }
                                     }
                                 }
-                                Note { text: "解析会消耗 token，只回填试卷里的第一道题；回填后回到手动输入模式，可以继续修改。"; }
                             }
                         }
                     }
@@ -270,7 +265,6 @@ export component SingleView inherits Rectangle {
                                 Field { label: "姓名（选填）"; Input { text <=> SinglePage.student-name; placeholder: "张三"; } }
                                 Field { label: "考号（选填）"; Input { text <=> SinglePage.student-exam-no; placeholder: "20260101"; mono: true; } }
                             }
-                            Note { text: "姓名与考号只保存在本页表单里：不参与打分，也不会写进复核队列或导出的文件。"; }
                             Field {
                                 label: "答案文本";
                                 height: 120px;
@@ -361,9 +355,8 @@ export component SingleView inherits Rectangle {
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                             }
-                            Note { text: "多次评分让模型独立打分多轮，再报告各轮是否一致。一致不等于正确：几轮给出同一个错分时，一致性检查发现不了。"; }
                             if SinglePage.qtype <= 2 && SinglePage.reference-answer == "" : Text {
-                                text: "客观题需要填写标准答案才能本地比对；否则只能用 AI 评分（会消耗 token）。";
+                                text: "未填标准答案，无法本地比对";
                                 color: Theme.warning;
                                 font-size: 12.5px;
                                 wrap: word-wrap;

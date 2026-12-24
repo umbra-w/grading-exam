@@ -207,6 +207,7 @@ export component Btn inherits Rectangle {
     callback pressed();
     height: 32px;
     min-width: txt.preferred-width + 28px;
+    preferred-width: txt.preferred-width + 28px;
     horizontal-stretch: 0;
     border-radius: 8px;
     background: !root.active ? Theme.surface : root.primary ? (hit.has-hover ? Theme.accent-strong : Theme.accent) : hit.has-hover ? Theme.hover : Theme.surface;
@@ -224,6 +225,44 @@ export component Btn inherits Rectangle {
         enabled: root.active;
         mouse-cursor: pointer;
         clicked => { root.pressed(); }
+    }
+}
+
+// 分段切换器：把长页面的多个区块收进清爽的 Tab，减少竖向堆叠。
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current: 0;
+    callback selected(int);
+    height: 36px;
+    border-radius: 10px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for opt[i] in root.options : Rectangle {
+            border-radius: 7px;
+            background: i == root.current ? Theme.surface : hit.has-hover ? Theme.hover : transparent;
+            border-width: i == root.current ? 1px : 0px;
+            border-color: i == root.current ? Theme.stroke : transparent;
+            min-width: seg-txt.preferred-width + 24px;
+            seg-txt := Text {
+                text: opt;
+                color: i == root.current ? Theme.text : Theme.muted;
+                font-size: 13px;
+                font-weight: i == root.current ? 600 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.current = i;
+                    root.selected(i);
+                }
+            }
+        }
     }
 }
 
@@ -276,10 +315,11 @@ export component Section inherits Rectangle {
     in property <string> hint;
     in-out property <bool> open: false;
     callback toggled(bool);
-    vertical-stretch: open ? 1 : 0;
+    vertical-stretch: 0;
+    height: hdr.height + (root.open ? body.preferred-height : 0px);
     VerticalLayout {
         spacing: 0px;
-        Rectangle {
+        hdr := Rectangle {
             height: 40px;
             border-radius: 8px;
             background: hit.has-hover ? Theme.hover : transparent;
@@ -317,13 +357,16 @@ export component Section inherits Rectangle {
                 clicked => { root.open = !root.open; root.toggled(root.open); }
             }
         }
-        // 布局会跳过不可见元素，所以收起时不占高度；@children 不能放在条件元素里，只能用 visible 控制。
-        Rectangle {
+        // @children 不能放在条件元素里，用 height: 0 + clip 确保收起时不占高度、不留空白。
+        body := Rectangle {
             visible: root.open;
-            VerticalLayout {
+            height: root.open ? inner.preferred-height : 0px;
+            clip: true;
+            inner := VerticalLayout {
                 padding-left: 8px;
                 padding-right: 4px;
-                padding-bottom: 6px;
+                padding-top: 6px;
+                padding-bottom: 10px;
                 spacing: 10px;
                 @children
             }

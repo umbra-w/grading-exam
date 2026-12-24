@@ -46,6 +46,8 @@ pub enum BrowserCommand {
     BlurReadback { selector: Option<String>, x: f64, y: f64 },
     /// 查询提交按钮是否处于禁用态。
     ButtonState { selector: Option<String>, x: f64, y: f64 },
+    /// 计算页面关键元素的结构指纹，供改版检测比对。
+    Fingerprint { selectors_json: String },
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,7 @@ pub enum BrowserEvent {
     Probe { ok: bool, hit_tag: Option<String>, hit_id: Option<String>, hit_is_submit: bool, error: Option<String> },
     Readback { value: Option<String>, found: bool },
     ButtonState { found: bool, disabled: bool },
+    Fingerprint { value: Option<String>, error: Option<String> },
     Log(String),
 }
 
@@ -622,6 +625,24 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                     }
                     Err(_) => {
                         let _ = tx.send(BrowserEvent::ButtonState { found: false, disabled: true });
+                    }
+                }
+            }
+            BrowserCommand::Fingerprint { selectors_json } => {
+                let js = crate::core::selector::structure_fingerprint_script(&selectors_json);
+                let res = match session.as_mut() {
+                    Some(s) => s.client.evaluate(&js, false),
+                    None => Err("浏览器尚未打开".into()),
+                };
+                match res {
+                    Ok(Value::String(v)) => {
+                        let _ = tx.send(BrowserEvent::Fingerprint { value: Some(v), error: None });
+                    }
+                    Ok(v) => {
+                        let _ = tx.send(BrowserEvent::Fingerprint { value: Some(v.to_string()), error: None });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BrowserEvent::Fingerprint { value: None, error: Some(e) });
                     }
                 }
             }

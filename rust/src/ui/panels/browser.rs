@@ -973,6 +973,38 @@ pub fn poll(app: &mut GradingApp) {
                     GradingMode::Standard => {}
                 }
             }
+            BrowserEvent::Fingerprint { value, error } => {
+                if let Some(e) = error {
+                    let msg = format!("改版检测失败：{e}");
+                    app.log(LogLevel::Warn, msg.clone());
+                    app.toast(false, msg);
+                    continue;
+                }
+                let current = value.unwrap_or_default();
+                if app.browser.snapshot.fingerprint.is_empty() {
+                    app.browser.snapshot.fingerprint = current;
+                    let msg = "已记录当前页面结构指纹基线".to_string();
+                    app.log(LogLevel::Ok, msg.clone());
+                    app.toast(true, msg);
+                    continue;
+                }
+                let profile = crate::core::picker::PickProfile {
+                    picks: app.browser.snapshot.picks.clone(),
+                    fingerprint: app.browser.snapshot.fingerprint.clone(),
+                    url: app.browser.snapshot.url.clone(),
+                    picked_at: 0,
+                };
+                let drift = crate::core::picker::detect_drift(&profile, &current);
+                if drift.changed {
+                    let msg = format!("检测到页面变化：{}", drift.details.join("；"));
+                    app.log(LogLevel::Error, msg.clone());
+                    app.toast(false, msg);
+                } else {
+                    let msg = "页面结构与基线一致".to_string();
+                    app.log(LogLevel::Ok, msg.clone());
+                    app.toast(true, msg);
+                }
+            }
             BrowserEvent::ButtonState { found, disabled } => {
                 if app.browser.guard_step != GuardStep::ProbeSubmit {
                     continue;

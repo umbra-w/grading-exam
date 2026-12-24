@@ -133,7 +133,7 @@ fn refresh(ui: &AppWin, app: &GradingApp) {
             let label = if objective { "参考答案" } else { "评分要点" };
             let (basis, warn) = if raw.is_empty() {
                 if objective {
-                    (format!("{label}：未填（该题无法本地比对，会改由 AI 评分）"), true)
+                    ("未填（AI 评）".to_string(), true)
                 } else {
                     (format!("{label}：未填"), false)
                 }

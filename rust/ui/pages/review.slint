@@ -156,28 +156,22 @@ export component ReviewView inherits Rectangle {
                     height: parent.height;
                     content-width: self.visible-width;
                     VerticalLayout {
-                        padding: 28px;
-                        padding-top: 8px;
+                        padding: 26px;
+                        padding-top: 4px;
                         spacing: 12px;
                         alignment: start;
-                        Card {
-                            VerticalLayout {
-                                padding: 16px;
-                                padding-right: 20px;
-                                padding-left: 20px;
-                                spacing: 8px;
-                                Heading { text: "复核队列"; }
-                                Note { text: "AI 拿不准的分数会进入这里。队列里的分数已经存在，但还没有经过人工确认。"; }
-                                Text { text: ReviewPage.review-summary; color: Theme.muted; font-size: 12.5px; }
-                            }
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 10px;
+                            Text { text: ReviewPage.review-summary; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
                         }
                         if ReviewPage.review-items.length == 0 : Card {
-                            height: 150px;
+                            height: 140px;
                             Text {
-                                text: "队列是空的。AI 评分的置信度偏低、输出有告警或多次评分不一致时，会自动进入这里。";
+                                text: "暂无待复核记录";
                                 color: Theme.muted;
-                                font-size: 13px;
-                wrap: word-wrap;
+                                font-size: 13.5px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 width: parent.width - 80px;

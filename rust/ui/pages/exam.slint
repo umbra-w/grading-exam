@@ -251,7 +251,6 @@ export component ExamView inherits Rectangle {
                     padding: 20px;
                     spacing: 12px;
                     Heading { text: "阅卷任务"; }
-                    Note { text: "本面板完成一场考试阅卷的完整流程：建档与答卷导入 → 评分处理（客观题本地比对判分，零网络；主观题标记为「待评」）→ 成绩记录（排名、逐题人工给分、改分留痕）→ 结果查看与导出（Excel / Markdown）。任务保存在本机，修改后请点「保存任务」落盘；主观题在本面板由人工给分，不调用 AI。"; }
 
                     if ExamPage.msg != "" : Banner {
                         text: ExamPage.msg;
@@ -289,7 +288,7 @@ export component ExamView inherits Rectangle {
                     }
                     if ExamPage.exams.length == 0 : Text {
                         height: 64px;
-                        text: "还没有阅卷任务。点击「新建自定义任务」开始：先定义评分单元（题号 / 题型 / 满分 / 标准答案），再导入学生答卷。";
+                        text: "暂无阅卷任务";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -360,7 +359,7 @@ export component ExamView inherits Rectangle {
                         }
                     }
                     if !ExamPage.has-open : Text {
-                        text: "从上方打开一个阅卷任务，或点击「新建自定义任务」开始。";
+                        text: "";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -388,7 +387,6 @@ export component ExamView inherits Rectangle {
                         Field { label: "任务名"; Input { text <=> ExamPage.e-title; placeholder: "如 高二生物单元测验"; } }
                         Field { label: "学科"; Input { text <=> ExamPage.e-subject; placeholder: "如 数学 / 生物学"; } }
                     }
-                    Note { text: "评分单元 = 实际给分粒度（如 1、13、17-1），id 在卷内唯一；显示题号可留空（默认同 id）；题型为选择 / 判断 / 填空且填了标准答案时本地自动判分（填空支持「;」分隔的等价答案）；主观题由人工给分。修改一个评分单元请点该行的「编辑」。"; }
 
                     HorizontalLayout {
                         height: 26px;
@@ -441,18 +439,18 @@ export component ExamView inherits Rectangle {
                                 HorizontalLayout {
                                     height: 58px;
                                     spacing: 10px;
-                                    Field { label: "id（卷内唯一，如 1、13、17-1）"; Input { text <=> ExamPage.q-id; mono: true; } }
-                                    Field { label: "显示题号（留空则同 id）"; Input { text <=> ExamPage.q-label; } }
+                                    Field { label: "id"; Input { text <=> ExamPage.q-id; mono: true; placeholder: "1、13、17-1"; } }
+                                    Field { label: "显示题号"; Input { text <=> ExamPage.q-label; placeholder: "留空同 id"; } }
                                     Field { label: "题型"; Select { options: ["选择", "填空", "判断", "简答", "计算", "论述"]; current <=> ExamPage.q-kind; } }
                                     Field { label: "满分"; Input { text <=> ExamPage.q-full; mono: true; } }
-                                    Field { label: "部分分（仅多选题；留空或 0 表示无）"; Input { text <=> ExamPage.q-partial; mono: true; } }
+                                    Field { label: "部分分"; Input { text <=> ExamPage.q-partial; mono: true; placeholder: "多选选填"; } }
                                 }
                                 HorizontalLayout {
                                     height: 58px;
                                     spacing: 10px;
                                     Field { label: "标准答案"; horizontal-stretch: 2; Input { text <=> ExamPage.q-ref; } }
-                                    Field { label: "等价答案（分号分隔）"; horizontal-stretch: 2; Input { text <=> ExamPage.q-acc; } }
-                                    Field { label: "评分要点（分号分隔，仅作记录，本页不调用 AI）"; horizontal-stretch: 3; Input { text <=> ExamPage.q-points; } }
+                                    Field { label: "等价答案"; horizontal-stretch: 2; Input { text <=> ExamPage.q-acc; placeholder: "分号分隔"; } }
+                                    Field { label: "评分要点"; horizontal-stretch: 3; Input { text <=> ExamPage.q-points; placeholder: "分号分隔"; } }
                                 }
                                 HorizontalLayout {
                                     height: 32px;
@@ -460,7 +458,6 @@ export component ExamView inherits Rectangle {
                                     alignment: start;
                                     Btn { label: "保存单元"; primary: true; pressed => { ExamPage.q-save(i); } }
                                     Btn { label: "取消"; pressed => { ExamPage.q-cancel(); } }
-                                    Note { text: "客观题（选择 / 判断 / 填空）必须填标准答案才会本地判分；改了标准答案后，需要在「二、评分处理」重新判分。"; }
                                 }
                             }
                         }
@@ -487,10 +484,9 @@ export component ExamView inherits Rectangle {
                         Caption { text: ExamPage.sheet-count-text; }
                     }
                     Field {
-                        label: "粘贴导入答卷（CSV / 制表符表格，首行表头，必须含「姓名」「考号」列）";
+                        label: "粘贴导入答卷（CSV / TSV）";
                         MultiInput { text <=> ExamPage.csv-text; }
                     }
-                    Note { text: "题目列的表头写评分单元 id（如 1、13、17-1），未作答留空即可。同一考号重复导入会被跳过，不会覆盖已有成绩。"; }
                     HorizontalLayout {
                         height: 32px;
                         spacing: 8px;
@@ -589,18 +585,16 @@ export component ExamView inherits Rectangle {
                         Heading { text: "二、评分处理"; }
                         Caption { text: ExamPage.graded-text; }
                     }
-                    Note { text: "判分规则：单选题按标准答案本地比对；多选题全对得满分、选对但不全得部分分、有错选得 0 分；未作答记 0 分（不算错）；主观题没有 AI 分时记为待评（不是 0 分）。已人工给分 / 确认的题目在重算时保持不变（改分记录不会被覆盖）。"; }
                     HorizontalLayout {
                         height: 32px;
                         spacing: 10px;
                         alignment: start;
                         Btn {
-                            label: "重新判分（保留人工改分）";
+                            label: "重新判分";
                             primary: true;
                             active: ExamPage.sheets.length > 0 && ExamPage.questions.length > 0;
                             pressed => { ExamPage.grade(); }
                         }
-                        Note { text: "客观题本地判分，零网络零 token；本页不调用 AI，没有 API Key 也能用。主观题在「三、成绩记录」里由人工给分。"; }
                     }
                     Text {
                         text: "待评题次分布";
@@ -721,7 +715,6 @@ export component ExamView inherits Rectangle {
                                         Rectangle { horizontal-stretch: 1; }
                                         Btn { label: "收起"; pressed => { ExamPage.toggle-result(r.key); } }
                                     }
-                                    Note { text: "主观题在这里由人工给分，不调用 AI。点某题的「改分」把它的当前分数带到下面的输入框，改好后点该题的「保存改分」；「确认」表示保留当前分数并标记已确认（待评题要先给分）。人工改分会留痕，重新判分不会覆盖。"; }
                                     HorizontalLayout {
                                         height: 58px;
                                         spacing: 12px;
@@ -811,7 +804,7 @@ export component ExamView inherits Rectangle {
                         height: 62px;
                         spacing: 18px;
                         Field { label: "参考人数"; Text { text: ExamPage.stat-count; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
-                        Field { label: "平均分（含待评题按 0 分占位，仅供参考）"; Text { text: ExamPage.stat-avg; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
+                        Field { label: "平均分"; Text { text: ExamPage.stat-avg; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
                         Field { label: "最高分 / 最低分"; Text { text: ExamPage.stat-range; color: Theme.text; font-size: 17px; font-family: "Cascadia Mono"; } }
                     }
                     if ExamPage.stat-pending : Banner {
@@ -836,7 +829,7 @@ export component ExamView inherits Rectangle {
                         }
                         Btn { label: "选择导出目录…"; pressed => { ExamPage.pick-export-dir(); } }
                     }
-                    Note { text: "导出目录：" + ExamPage.export-dir-text + "（留空时使用数据目录下的 exports，也可以在「设置」页填写）。导出文件按任务名命名（<任务名>-成绩明细.xlsx / <任务名>-阅卷报告.md）；待评题在导出文件中显示为「待评」，不会写成 0 分。"; }
+                    Note { text: "导出目录：" + ExamPage.export-dir-text; }
                     if ExamPage.by-type.length > 0 : VerticalLayout {
                         spacing: 0px;
                         HorizontalLayout {

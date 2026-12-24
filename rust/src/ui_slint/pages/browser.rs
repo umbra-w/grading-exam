@@ -323,6 +323,10 @@ fn refresh(ui: &AppWin, app: &GradingApp) {
     }
     p.set_can_fill(b.open && !b.ai_busy && b.stage == Stage::Idle && !b.awaiting_fill && picks.contains_key(&PickKind::ScoreInput));
     p.set_can_submit(logic::can_request_submit(app));
+    let ai_ready = !app.db.settings.ai.base_url.trim().is_empty() && !app.db.settings.ai.model.trim().is_empty();
+    let extracting = RUBRIC_RX.with(|c| c.borrow().is_some());
+    p.set_extracting_rubric(extracting);
+    p.set_can_extract_rubric(!extracting && ai_ready && b.shot_b64.is_some());
     p.set_guard_halted(b.guard.is_halted());
     p.set_guard_text(b.guard_halted_text.clone().into());
 
@@ -352,16 +356,16 @@ fn pick_slot(kind: PickKind, app: &GradingApp) -> generated::PickSlot {
     let (detail, selector) = match pick {
         Some(pk) => {
             let tag = pk.tag.clone().unwrap_or_else(|| if pk.mode == PickMode::Coordinate { "坐标" } else { "元素" }.to_string());
-            let iframe = if pk.in_iframe { " · 位于 iframe 内，仅支持顶层坐标" } else { "" };
+            let iframe = if pk.in_iframe { " · iframe" } else { "" };
             (format!("x{:.0} y{:.0} · {tag}{iframe}", pk.top_x, pk.top_y), pk.selector.clone().unwrap_or_default())
         }
-        None if pending => ("请在阅卷窗口里点击目标位置…".to_string(), String::new()),
-        None => ("尚未拾取".to_string(), String::new()),
+        None if pending => ("请在窗口中点击目标…".to_string(), String::new()),
+        None => ("未拾取".to_string(), String::new()),
     };
     let button = match (pending, pick.is_some()) {
-        (true, _) => format!("正在拾取{}…", kind.label()),
-        (false, true) => format!("重新拾取{}", kind.label()),
-        (false, false) => format!("拾取{}", kind.label()),
+        (true, _) => "拾取中…".to_string(),
+        (false, true) => "重拾".to_string(),
+        (false, false) => "拾取".to_string(),
     };
     generated::PickSlot {
         name: kind.label().into(),
@@ -587,6 +591,63 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
         app.browser.shot_preview = false;
     });
 
+    // ── 页面改版检测（对比已拾取元素的结构指纹）
+    action!(ui, state, on_check_drift_clicked, ui, app, {
+        if !app.browser.open {
+            notice(&ui, "请先打开阅卷页面", true);
+            return;
+        }
+        let mut selectors = serde_json::Map::new();
+        for (kind, key) in [
+            (PickKind::QuestionRegion, "questionRegion"),
+            (PickKind::ScoreInput, "scoreInput"),
+            (PickKind::SubmitButton, "submitButton"),
+        ] {
+            let val = app
+                .browser
+                .snapshot
+                .picks
+                .get(&kind)
+                .and_then(|pk| pk.selector.clone());
+            selectors.insert(
+                key.to_string(),
+                match val {
+                    Some(s) => serde_json::Value::String(s),
+                    None => serde_json::Value::Null,
+                },
+            );
+        }
+        let selectors_json = serde_json::Value::Object(selectors).to_string();
+        if let Some(h) = &app.browser.handle {
+            h.send(BrowserCommand::Fingerprint { selectors_json });
+            app.log(LogLevel::Info, "正在检查页面结构指纹…");
+        }
+    });
+
+    // ── 截图一键提取评分细则（复用 services::ai::extract_rubric）
+    action!(ui, state, on_extract_rubric_clicked, ui, app, {
+        if RUBRIC_RX.with(|c| c.borrow().is_some()) {
+            return;
+        }
+        let Some(b64) = app.browser.shot_b64.clone() else {
+            notice(&ui, "请先截取题目区域", true);
+            return;
+        };
+        let cfg = app.db.settings.ai.clone();
+        if cfg.base_url.trim().is_empty() || cfg.model.trim().is_empty() {
+            notice(&ui, "请先在「设置」里配置 AI 接口与模型", true);
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        RUBRIC_RX.with(|c| *c.borrow_mut() = Some(rx));
+        app.log(LogLevel::Info, "正在用截图提取评分细则…");
+        app.rt.spawn(async move {
+            let img = ImagePart { data: b64, mime: "image/png".to_string() };
+            let r = crate::services::ai::extract_rubric(&cfg, &img, None).await;
+            let _ = tx.send(r);
+        });
+    });
+
     // ── 在页面截图上点选坐标
     action!(ui, state, on_shot_pick_clicked(i), ui, app, {
         if !app.browser.open {
@@ -755,6 +816,7 @@ pub fn enter(ui: &AppWin, app: &mut GradingApp) {
 pub fn tick(ui: &AppWin, app: &mut GradingApp) {
     // 浏览器线程在页面不可见时也在工作，事件必须持续取回，否则流程会卡在半路。
     logic::poll(app);
+    poll_extract_rubric(ui, app);
     surface_toast(ui, app);
     notice_awaiting_confirm(ui, app);
     restore_or_save_picks(app);
@@ -770,12 +832,69 @@ pub fn tick(ui: &AppWin, app: &mut GradingApp) {
 thread_local! {
     /// 正在通过「截图点选」拾取的目标。
     static SHOT_KIND: RefCell<Option<PickKind>> = const { RefCell::new(None) };
+    /// 异步提取评分细则的回传通道。
+    static RUBRIC_RX: RefCell<Option<std::sync::mpsc::Receiver<AICallResult>>> = const { RefCell::new(None) };
     /// 上次同步到页面的视口截图长度，用来避免重复解码同一张图。
     static PAGE_SEEN: RefCell<Option<usize>> = const { RefCell::new(None) };
     /// 上次保存到配置文件的拾取结果指纹。
     static PICKS_SEEN: RefCell<u64> = const { RefCell::new(0) };
     /// 上一拍浏览器窗口是否已打开，用来发现「刚打开」这个时刻。
     static OPEN_SEEN: RefCell<bool> = const { RefCell::new(false) };
+}
+
+fn poll_extract_rubric(ui: &AppWin, app: &mut GradingApp) {
+    let outcome = RUBRIC_RX.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let rx = guard.as_ref()?;
+        match rx.try_recv() {
+            Ok(r) => {
+                *guard = None;
+                Some(r)
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                *guard = None;
+                None
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        }
+    });
+    let Some(r) = outcome else { return };
+    app.db.usage_totals.add(&r.usage);
+    if !r.ok {
+        let msg = r
+            .diag
+            .raw_snippet
+            .clone()
+            .unwrap_or_else(|| r.text.chars().take(120).collect());
+        let full = format!("提取细则失败：{msg}");
+        app.log(LogLevel::Error, full.clone());
+        notice(ui, full, true);
+        return;
+    }
+    let Some(data) = r.data else {
+        notice(ui, "提取细则失败：未返回结构化数据", true);
+        return;
+    };
+    let Ok(rubric) = serde_json::from_value::<ExtractedRubric>(data) else {
+        notice(ui, "提取细则失败：结果格式异常", true);
+        return;
+    };
+    if !rubric.stem.trim().is_empty() {
+        app.browser.question.stem = rubric.stem;
+    }
+    if rubric.full_score > 0.0 {
+        app.browser.question.full_score = rubric.full_score;
+    }
+    if !rubric.reference_answer.trim().is_empty() {
+        app.browser.question.reference_answer = rubric.reference_answer;
+    }
+    if !rubric.scoring_points.is_empty() {
+        app.browser.question.scoring_points = rubric.scoring_points;
+    }
+    app.persist();
+    let msg = "已从截图提取评分细则，请人工核对".to_string();
+    app.log(LogLevel::Ok, msg.clone());
+    notice(ui, msg, false);
 }
 
 /// 把后台取回的视口截图显示到「截图点选」浮层。

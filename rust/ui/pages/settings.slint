@@ -40,31 +40,37 @@ export component SettingsView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             padding: 26px;
-            padding-top: 6px;
+            padding-top: 4px;
             spacing: 14px;
             alignment: start;
 
-            // ── 外观：最常改的放最上面，始终展开
+            // ── 外观：紧凑行式
             Card {
                 VerticalLayout {
                     padding: 18px;
-                    padding-bottom: 16px;
-                    spacing: 10px;
-                    Heading { text: "外观"; }
+                    spacing: 12px;
                     HorizontalLayout {
-                        height: 58px;
                         spacing: 18px;
-                        Field {
-                            label: "风格";
+                        Text { text: "外观"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; min-width: 56px; horizontal-stretch: 0; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 0;
+                            Text { text: "风格"; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 0; }
                             Select {
+                                width: 130px;
+                                horizontal-stretch: 0;
                                 options: ["靛墨", "黛蓝", "绛紫"];
                                 current: Theme.style;
                                 selected(v) => { Theme.style = v; SettingsPage.appearance-changed(); }
                             }
                         }
-                        Field {
-                            label: "深浅";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 0;
+                            Text { text: "深浅"; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 0; }
                             Select {
+                                width: 112px;
+                                horizontal-stretch: 0;
                                 options: ["浅色", "深色"];
                                 current: Theme.dark ? 1 : 0;
                                 selected(v) => { Theme.dark = v == 1; SettingsPage.appearance-changed(); }
@@ -75,22 +81,22 @@ export component SettingsView inherits Rectangle {
                 }
             }
 
-            // ── AI 服务：常用项直接显示，参数收进折叠区
+            // ── AI 服务
             Card {
                 VerticalLayout {
                     padding: 18px;
-                    padding-bottom: 16px;
-                    spacing: 10px;
+                    padding-bottom: 14px;
+                    spacing: 12px;
                     Heading { text: "AI 服务"; }
                     HorizontalLayout {
                         height: 58px;
-                        spacing: 18px;
-                        Field { label: "供应商预设"; Select { options: ["OpenAI", "DeepSeek", "通义千问", "智谱", "Kimi", "自定义（OpenAI 兼容）"]; current <=> SettingsPage.s-provider; selected(v) => { SettingsPage.provider-changed(v); } } }
-                        Field { label: "模型名称"; Input { text <=> SettingsPage.s-model; placeholder: "能看图的模型，如 deepseek-flash、qwen-vl-max"; } }
+                        spacing: 16px;
+                        Field { label: "供应商"; Select { options: ["OpenAI", "DeepSeek", "通义千问", "智谱", "Kimi", "自定义"]; current <=> SettingsPage.s-provider; selected(v) => { SettingsPage.provider-changed(v); } } }
+                        Field { label: "模型"; Input { text <=> SettingsPage.s-model; placeholder: "deepseek-flash / qwen-vl-max"; } }
                     }
                     HorizontalLayout {
-                        height: 56px;
-                        spacing: 18px;
+                        height: 58px;
+                        spacing: 16px;
                         Field { label: "API 地址"; Input { text <=> SettingsPage.s-base-url; placeholder: "https://api.example.com/v1"; } }
                         Field { label: "API Key"; Input { text <=> SettingsPage.s-api-key; placeholder: "sk-..."; secret: true; mono: true; } }
                     }
@@ -98,7 +104,7 @@ export component SettingsView inherits Rectangle {
                         height: 32px;
                         spacing: 8px;
                         alignment: start;
-                        Btn { label: "保存设置"; primary: true; pressed => { SettingsPage.save-settings(); } }
+                        Btn { label: "保存"; primary: true; pressed => { SettingsPage.save-settings(); } }
                         Btn { label: SettingsPage.s-testing ? "测试中…" : "测试连接"; active: !SettingsPage.s-testing; pressed => { SettingsPage.test-connection(); } }
                         if SettingsPage.s-test-msg != "" : Text {
                             text: SettingsPage.s-test-msg;
@@ -108,40 +114,41 @@ export component SettingsView inherits Rectangle {
                             overflow: elide;
                         }
                     }
+                    Rule { }
                     Section {
                         title: "高级参数";
-                        hint: "max_tokens " + SettingsPage.max-tokens-text + " · temperature " + SettingsPage.temperature-text;
+                        hint: "tokens " + SettingsPage.max-tokens-text + " · temp " + SettingsPage.temperature-text;
                         HorizontalLayout {
                             height: 58px;
-                            spacing: 18px;
+                            spacing: 16px;
                             Field { label: "max_tokens"; Input { text <=> SettingsPage.max-tokens-text; placeholder: "8000"; mono: true; } }
                             Field { label: "temperature"; Input { text <=> SettingsPage.temperature-text; placeholder: "0.1"; mono: true; } }
-                            Field { label: "超时（毫秒）"; Input { text <=> SettingsPage.timeout-text; placeholder: "120000"; mono: true; } }
+                            Field { label: "超时（ms）"; Input { text <=> SettingsPage.timeout-text; placeholder: "120000"; mono: true; } }
                         }
                         Check {
-                            text: "关闭思考模式（DeepSeek 与多数国产推理模型需要，否则正文可能为空）";
+                            text: "关闭思考模式";
                             checked <=> SettingsPage.s-disable-thinking;
                         }
                     }
                 }
             }
 
-            // ── 不常改的两块默认收起，标题行显示当前值
+            // ── 次要分组（收起时不占空白）
             Card {
                 VerticalLayout {
-                    padding: 14px;
-                    padding-bottom: 8px;
+                    padding: 12px;
+                    padding-left: 14px;
+                    padding-right: 14px;
                     spacing: 4px;
                     Section {
-                        title: "自动化默认值";
+                        title: "自动化默认";
                         hint: ["试运行", "稳健", "仅评分", "自动"][Math.clamp(SettingsPage.s-auto-mode, 0, 3)];
-                        Note { text: "仅限在自有账号、已获授权的平台上使用。自动提交前请先用试运行模式验证。"; }
                         HorizontalLayout {
                             height: 58px;
-                            spacing: 18px;
-                            Field { label: "默认批阅模式"; Select { options: ["试运行（试改 1 份，绝不提交）", "稳健（填分后等你确认）", "仅评分（不碰输入框）", "自动（填分并提交，风险自负）"]; current <=> SettingsPage.s-auto-mode; } }
-                            Field { label: "操作间隔（毫秒）"; Input { text <=> SettingsPage.throttle-text; mono: true; } }
-                            Field { label: "连续处理上限（0 = 不限）"; Input { text <=> SettingsPage.max-papers-text; mono: true; } }
+                            spacing: 16px;
+                            Field { label: "默认模式"; Select { options: ["试运行", "稳健", "仅评分", "自动"]; current <=> SettingsPage.s-auto-mode; } }
+                            Field { label: "操作间隔（ms）"; Input { text <=> SettingsPage.throttle-text; mono: true; } }
+                            Field { label: "份数上限（0 不限）"; Input { text <=> SettingsPage.max-papers-text; mono: true; } }
                         }
                     }
                     Rule { }
@@ -149,19 +156,22 @@ export component SettingsView inherits Rectangle {
                         title: "数据与用量";
                         hint: SettingsPage.usage-text;
                         HorizontalLayout {
-                            height: 56px;
+                            height: 58px;
                             spacing: 10px;
-                            Field { label: "导出目录"; horizontal-stretch: 1; Input { text <=> SettingsPage.s-export-dir; placeholder: "留空则使用数据目录下的 exports"; } }
-                            Btn { label: "选择…"; pressed => { SettingsPage.pick-export-dir(); } }
+                            Field { label: "导出目录"; horizontal-stretch: 1; Input { text <=> SettingsPage.s-export-dir; placeholder: "默认使用数据目录/exports"; } }
+                            VerticalLayout {
+                                alignment: end;
+                                Btn { label: "选择…"; pressed => { SettingsPage.pick-export-dir(); } }
+                            }
                         }
                         HorizontalLayout {
                             height: 32px;
-                            spacing: 10px;
+                            spacing: 8px;
                             alignment: start;
                             Btn { label: "打开数据目录"; pressed => { SettingsPage.open-data-dir(); } }
-                            Btn { label: "重置用量统计"; pressed => { SettingsPage.reset-usage(); } }
+                            Btn { label: "重置用量"; pressed => { SettingsPage.reset-usage(); } }
                         }
-                        Note { text: SettingsPage.s-data-info; }
+                        if SettingsPage.s-data-info != "" : Note { text: SettingsPage.s-data-info; }
                     }
                 }
             }

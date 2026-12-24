@@ -234,8 +234,8 @@ export component SheetView inherits Rectangle {
             }
         }
 
-        // ───────────────────────── 状态提示条：最近一条消息，成功与失败用不同颜色
-        Rectangle {
+        // ───────────────────────── 状态提示条：只在有结果或错误时出现
+        if SheetPage.status-kind == "err" || SheetPage.status-kind == "ok" : Rectangle {
             vertical-stretch: 0;
             min-height: 32px;
             border-radius: 6px;
@@ -355,20 +355,13 @@ export component SheetView inherits Rectangle {
                     alignment: center;
                     spacing: 6px;
                     Text {
-                        text: "请点击上方「导入答卷（图片）」导入答题卡";
+                        text: "导入答题卡图片开始框选";
                         color: #e6e8eb;
                         font-size: 14px;
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: "客观题在本地识别填涂并与标准答案比对（不消耗 token）；主观题裁出题区后交给 AI 给建议分。两类结果都需人工复核。";
-                        color: #b8bcc4;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: "本版不含 PDF 导入、多份答卷切换与红笔批注图导出。";
+                        text: "不含 PDF 导入、多份切换与红笔批注图导出";
                         color: #8a8f99;
                         font-size: 12px;
                         horizontal-alignment: center;
@@ -505,7 +498,7 @@ export component SheetView inherits Rectangle {
                                     HorizontalLayout {
                                         height: 58px;
                                         spacing: 10px;
-                                        Field { label: "标准答案（如 B 或 ACD）"; Input { text <=> SheetPage.e-answer; } }
+                                        Field { label: "标准答案"; Input { text <=> SheetPage.e-answer; placeholder: "B 或 ACD"; } }
                                         Field {
                                             label: "选项数";
                                             width: 76px;
@@ -513,18 +506,16 @@ export component SheetView inherits Rectangle {
                                             Input { text <=> SheetPage.e-options; }
                                         }
                                     }
-                                    Note { text: "客观题在本地识别填涂并与标准答案比对，不消耗 token；未填标准答案时拒绝判分。识别结果需人工复核。"; }
                                 }
                                 if SheetPage.e-kind == 1 : VerticalLayout {
                                     spacing: 6px;
                                     Field {
-                                        label: "评分要点 / 得分点细则";
+                                        label: "评分要点";
                                         SheetTextArea {
                                             text <=> SheetPage.e-rubric;
-                                            placeholder: "每行一个得分点，例如：列出方程得 2 分；结果带单位得 1 分";
+                                            placeholder: "每行一个得分点";
                                         }
                                     }
-                                    Note { text: "主观题会把这一题区裁成图片交给 AI，按评分要点给出建议分，需人工复核。未配置 AI 时保持「未评分」，不计为 0 分。"; }
                                 }
                                 HorizontalLayout {
                                     height: 32px;

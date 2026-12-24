@@ -113,7 +113,7 @@ export component AnalysisView inherits Rectangle {
                         horizontal-alignment: center;
                     }
                     Note {
-                        text: "整卷阅卷负责产出数据，学情分析负责解读它。请先在「整卷阅卷」里定义题目、录入成绩并汇总，这里就会出现失分点排序、教学建议与报告导出。";
+                        text: "请先在「整卷阅卷」录入成绩并汇总";
                         horizontal-alignment: center;
                     }
                     HorizontalLayout {
@@ -149,7 +149,7 @@ export component AnalysisView inherits Rectangle {
                     padding-right: 18px;
                     spacing: 10px;
                     Note {
-                        text: "本页是对「整卷阅卷」汇总结果的解读，指标口径与该页一致（及格线按归一化得分率 60%）。客观题与主观题的判定方式不同，这里不把它们合并成一个总体准确率。";
+                        text: "及格线按归一化得分率 60%；客观题与主观题分开统计。";
                         color: Theme.warning;
                     }
                 }

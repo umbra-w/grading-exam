@@ -2,7 +2,7 @@
 // 页面上所有会变的文字都在 Rust 侧（src/ui_slint/pages/paper.rs）拼好；这里只负责布局、绑定与回调。
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { Card, Btn, Input, Select, Field, Heading, Note, Caption, Th, Td, Rule } from "../widgets.slint";
+import { Card, Btn, Input, Select, Field, Heading, Note, Caption, Th, Td, Rule, Segmented } from "../widgets.slint";
 
 // ── 行结构：字段全部是显示用的文本，由 Rust 预先格式化。
 // 名字都带 Paper 前缀：别的页面也导出了 TypeRow / LossRow / DistRow，同名类型会让
@@ -198,6 +198,8 @@ export global PaperPage {
     in property <string> export-dir-note;
     // 「清空结果」已经点过一次，等用户再点一次确认；几秒不动会自动取消
     in-out property <bool> clear-armed: false;
+    // 分段 Tab：0 = 试卷题目，1 = 粘贴录入，2 = 图片识别，3 = 汇总导出
+    in-out property <int> tab: 0;
 
     callback add-question();
     callback edit-question(int);
@@ -224,19 +226,30 @@ export component PaperView inherits Rectangle {
         height: parent.height;
         content-width: self.visible-width;
         VerticalLayout {
-            padding: 28px;
-            padding-top: 8px;
-            spacing: 16px;
+            padding: 26px;
+            padding-top: 4px;
+            spacing: 14px;
             alignment: start;
 
-            // ───────────────────────── 诚实声明
-            AlertBox {
-                kind: "info";
-                lines: PaperPage.disclaimer;
+            // ───────────────────────── 分段导航
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                Segmented {
+                    options: ["试卷题目", "粘贴录入", "图片识别", "汇总导出"];
+                    current <=> PaperPage.tab;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "AI 识别未在真实答卷验证";
+                    color: Theme.warning;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
             }
 
             // ───────────────────────── 试卷与题目
-            Card {
+            if PaperPage.tab == 0 : Card {
                 VerticalLayout {
                     padding: 20px;
                     spacing: 12px;
@@ -339,14 +352,14 @@ export component PaperView inherits Rectangle {
                                 Field { label: "满分"; Input { text <=> PaperPage.q-edit-full; placeholder: "如 10 或 7.5"; mono: true; } }
                             }
                             if PaperPage.q-edit-kind <= 2 : Field {
-                                label: "参考答案（客观题：识别到的作答在本地与它比对，不消耗 token）";
+                                label: "参考答案";
                                 height: 56px;
-                                Input { text <=> PaperPage.q-edit-ref; placeholder: "如 B / 对 / 3（不填则该题改由 AI 评分）"; }
+                                Input { text <=> PaperPage.q-edit-ref; placeholder: "如 B / 对 / 3"; }
                             }
                             if PaperPage.q-edit-kind > 2 : Field {
-                                label: "评分要点（主观题：AI 评分的依据）";
+                                label: "评分要点";
                                 height: 56px;
-                                Input { text <=> PaperPage.q-edit-points; placeholder: "用；分隔，可留空（缺失时 AI 评分依据不足）"; }
+                                Input { text <=> PaperPage.q-edit-points; placeholder: "用；分隔"; }
                             }
                             if PaperPage.q-edit-error != "" : Text {
                                 text: PaperPage.q-edit-error;
@@ -367,7 +380,7 @@ export component PaperView inherits Rectangle {
             }
 
             // ───────────────────────── 粘贴成绩录入
-            Card {
+            if PaperPage.tab == 1 : Card {
                 VerticalLayout {
                     padding: 20px;
                     spacing: 12px;
@@ -427,14 +440,11 @@ export component PaperView inherits Rectangle {
             }
 
             // ───────────────────────── 批量答卷图片
-            Card {
+            if PaperPage.tab == 2 : Card {
                 VerticalLayout {
                     padding: 20px;
                     spacing: 12px;
                     Heading { text: "批量答卷图片"; }
-                    Note {
-                        text: "每张图片识别为一名学生（姓名或考号识别不到时用文件名）。客观题在本地与参考答案比对，其余题目交给 AI 评分；识别失败或 AI 没有给出有效评分的题目会标为「待评」，不会被当成本题得了 0 分。软件里目前没有给「待评」题目补分的入口，请在成绩表里记下后自行处理。";
-                    }
                     HorizontalLayout {
                         height: 32px;
                         spacing: 8px;
@@ -523,26 +533,26 @@ export component PaperView inherits Rectangle {
             }
 
             // ───────────────────────── 整卷报告
-            if !PaperPage.has-report : Card {
+            if PaperPage.tab == 3 && !PaperPage.has-report : Card {
                 VerticalLayout {
                     padding: 24px;
                     spacing: 6px;
                     Text {
-                        text: "还没有汇总结果";
+                        text: "暂无汇总结果";
                         color: Theme.text;
                         font-size: 13.5px;
                         font-weight: 600;
                         overflow: elide;
                     }
                     Text {
-                        text: "定义题目 → 粘贴成绩并点「解析并生成成绩」，或者添加答卷图片识别。有结果后这里会出现统计，并可导出 Excel 或 Markdown。";
+                        text: "请先录入成绩或识别答卷图片";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
                     }
                 }
             }
-            if PaperPage.has-report : Card {
+            if PaperPage.tab == 3 && PaperPage.has-report : Card {
                 VerticalLayout {
                     padding: 20px;
                     spacing: 12px;
