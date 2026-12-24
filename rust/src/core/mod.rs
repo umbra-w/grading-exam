@@ -1,6 +1,7 @@
 //! 纯逻辑层：不碰文件系统、不联网、不依赖 UI，全部可被 `cargo test` 直接覆盖。
 
 pub mod analysis;
+pub mod answer_import;
 pub mod blank;
 pub mod ensemble;
 pub mod exam;
