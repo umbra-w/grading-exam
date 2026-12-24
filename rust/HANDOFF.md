@@ -18,7 +18,7 @@
 cd D:\_workspace_\repos\starpaper\rust
 cargo build --release                                   # 产物 target\release\starpaper.exe（约 25 MB）
 cargo run                                               # 直接运行新界面
-cargo test --lib                                        # 单元测试（当前 668 项）
+cargo test --lib                                        # 单元测试（当前 733 项）
 cargo test --test workflows                             # 全流程集成测试，不联网（当前 7 项）
 cargo test --test cdp_live                              # 真实浏览器冒烟测试，本机 Edge 上跑（当前 2 项）
 ```
@@ -47,8 +47,11 @@ rust/
 │  │  ├─ autoloop.rs        单份卷子的填分重试                            ← 新移植，测试不全
 │  │  ├─ quality.rs         图片质量闸门（有实现，无测试）
 │  │  ├─ selector.rs        CSS 兜底选择器（有实现；测试写了但暂不编译，见 §6）
-│  │  ├─ auto_orchestrator.rs / picker.rs / locator.rs / platform_presets.rs / dom_probe.rs / adapters/
-│  │  │                    仍是空占位，见 §5
+│  │  ├─ auto_orchestrator.rs 连续阅卷执行层状态机（纯逻辑已移植，17 项测试；尚未替换 browser.rs 流程）
+│  │  ├─ picker.rs / locator.rs / platform_presets.rs / dom_probe.rs / adapters/
+│  │  │                    纯逻辑已移植（含漂移检测、预设匹配、只读探测与七天适配）；尚未接入 browser.rs
+│  │  ├─ answer_import.rs / privacy_vault.rs
+│  │  │                    批量答卷导入与导出脱敏纯核心（已移植；未接线 UI / DPAPI）
 │  │  └─ 浏览器阅卷的驱动状态机在 `ui/panels/browser.rs`（`poll`、`schedule`、`execute_deferred`）
 │  ├─ services/             薄绑定
 │  │  ├─ store.rs           配置读写     ai.rs       AI 调用（OpenAI 兼容）
@@ -109,12 +112,12 @@ rust/
   - 两个测试只在 `STARPAPER_BROWSER_HEADLESS=1` 时让 `services/cdp.rs::launch_browser` 追加无头参数；`browser_flow.rs` 自己设置了这个环境变量。
 
 还没做的，按顺序：
-1. **移植连续阅卷主状态机** `core/auto_orchestrator.rs`（现在还是空文件）。当前驱动状态机是 `ui/panels/browser.rs` 里的流程，没有用原版 775 行的状态机：原版里的各类跳过原因、每份计数、失败隔离与续跑的细节还没有对照补齐。移植后用它替换/约束现有流程。
-2. **页面改版检测**：`picker.rs`、`locator.rs`、`platform_presets.rs`、`dom_probe.rs`、`adapters/` 仍是空占位。旧版在每次运行前比对页面结构指纹，改版就停下来要求重新拾取。目前闸门2的 `elementFromPoint` 预检与闸门1的截图指纹能发现部分变化，但不是结构改版检测。
+1. **接入连续阅卷主状态机** `core/auto_orchestrator.rs`（纯逻辑已移植，17 项测试通过）。当前驱动状态机仍是 `ui/panels/browser.rs` 里的流程，后续需用 `auto_orchestrator` 替换/约束现有流程，并补全随机抖动 RNG 注入。
+2. **接入页面改版检测**：`picker.rs`、`locator.rs`、`platform_presets.rs`、`dom_probe.rs`、`adapters/` 纯逻辑均已移植（`core/` 下已无空占位）。下一步是把 `picker::detect_drift` 与 `dom_probe` 接入 `ui/panels/browser.rs` 的运行前检查，并按需移植 `declarative.ts` / `adapter-bridge.ts`。
 3. 在真实阅卷平台上用**试运行模式**验证（需要用户提供账号）。本地假平台只覆盖了顶层文档、单输入框、单按钮；跨域 iframe（截图点选坐标已实现但流程未在 iframe 夹具上跑过完整测试）、多按钮、平台特有行为都没有验证。
 4. 补测试：`selector.rs` 的迷你 DOM 夹具、`quality.rs` 测试、`autoloop.rs` 与旧版 37 项的差距。
 5. 移除旧版 egui 界面回退（先把被复用的面板函数搬出 `src/ui/panels/`）。
-6. 改版检测做完并真机验证后，再更新或删除界面顶部的说明。
+6. 改版检测接好并真机验证后，再更新或删除界面顶部的说明。
 
 ## 6. 已知问题与注意点
 

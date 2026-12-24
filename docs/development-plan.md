@@ -52,12 +52,19 @@ cargo build --release -> Finished; starpaper.exe = 13.82 MB
 | 把五道提交闸门接入浏览器阅卷的实际流程 | DONE | `ui/panels/browser.rs`：卷面内容指纹上锁与前后复核、`elementFromPoint` 预检、失焦后回读、先写 `submitWal` 落盘再点击、两次采样确认换卷；`UNKNOWN_HALT` 写盘且重启后保持，页面顶部红色警示条可人工放行；`browser_flow` 实测通过 |
 | 操作间隔（节流）真正生效 | DONE | `schedule` / `execute_deferred` 让每一步至少间隔 `throttle_ms`（固定间隔，无随机抖动） |
 | 端到端测试 `tests/browser_e2e.rs` 与完整流程测试 `tests/browser_flow.rs` | DONE | 均在无头 Edge 上实跑通过；`services/cdp.rs::launch_browser` 支持 `STARPAPER_BROWSER_HEADLESS=1` |
-| 移植连续阅卷主状态机 `auto_orchestrator.rs` | TODO | 现为空占位；当前用自建驱动状态机，原版细节未对照补齐 |
-| 页面改版检测（picker、locator、平台预设、页面探测、适配包） | TODO | 现为空占位；不属于已接入的五道闸门 |
+| 移植连续阅卷主状态机 `auto_orchestrator.rs` | DONE（未接线） | 纯逻辑已移植并过 17 项单测（`d1ed320`）；尚未替换 `ui/panels/browser.rs` 现有驱动流程 |
+| 页面改版检测（picker、locator、平台预设、页面探测、适配包） | DONE（未接线） | 纯逻辑已全部移植：`locator.rs`（`527a172`）、`platform_presets.rs`（`c2e3f42`）、`picker.rs`（`b154b16`）、`adapters/mod.rs` 与 `dom_probe.rs`（`96f77a4`）；尚未接入 `ui/panels/browser.rs` 运行前检查 |
 | 补测试：selector 的迷你 DOM 夹具、quality、autoloop | TODO | |
 | 跨域 iframe、试运行 / 稳健 / 手动填分路径的独立浏览器测试 | TODO | 与自动模式共用同一套闸门代码；iframe 夹具已存在 |
 | 在真实阅卷平台上用试运行模式验证 | TODO | 需要用户提供账号 |
 | 移除旧版 egui 界面回退，缩小程序 | TODO | 先把被复用的函数搬出 `src/ui/panels/` |
+
+## 2026-12-24 ~ 2026-12-25：核心纯逻辑占位清零
+
+- 图标与前期移植（`567c1f4` ~ `e86a5bd`）：高精星猫图标、`answer_import.rs`、`locator.rs`、`platform_presets.rs`、`privacy_vault.rs`（共 703 项单测）。
+- 本轮接续移植（`d1ed320`、`b154b16`、`96f77a4`）：`auto_orchestrator.rs`（17 项）、`picker.rs`（7 项）、`adapters/mod.rs`（3 项）、`dom_probe.rs`（3 项），`rust/src/core/` 下空占位全部清零。
+- 验证：`cargo test --lib` → `733 passed; 0 failed; 0 ignored`（0.93s）。
+- 下一步：① 将 `auto_orchestrator` 与 `picker::detect_drift` / `dom_probe` 接入 `ui/panels/browser.rs`；② 补 `selector.rs` 迷你 DOM 夹具（恢复 42 项测试）、`quality.rs` 测试、`autoloop.rs` 缺口；③ 写跨域 iframe 夹具全流程测试；④ 真实平台账号试运行验证。
 
 ## 2026-12-22 第四轮：Slint 界面
 
