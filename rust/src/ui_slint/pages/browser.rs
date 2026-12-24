@@ -529,6 +529,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
             return;
         }
         b.prev_shot_hash.clear();
+        b.last_error = None;
         b.connecting = true;
         let (url, kernel) = (b.url_input.clone(), b.kernel);
         b.handle.as_ref().map(|h| h.send(BrowserCommand::Open { url, kernel }));
@@ -539,6 +540,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
         if !b.open {
             return;
         }
+        b.last_error = None;
         let url = b.url_input.clone();
         b.handle.as_ref().map(|h| h.send(BrowserCommand::Navigate(url)));
     });
@@ -547,7 +549,11 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
         app.browser.handle.as_ref().map(|h| h.send(BrowserCommand::Close));
     });
     action!(ui, state, on_kernel_changed(i), ui, app, {
-        app.browser.kernel = if i == 1 { BrowserKernel::Edge } else { BrowserKernel::Chrome };
+        let next = if i == 1 { BrowserKernel::Edge } else { BrowserKernel::Chrome };
+        if app.browser.kernel != next {
+            app.browser.kernel = next;
+            app.browser.last_error = None;
+        }
     });
     action!(ui, state, on_preset_changed(i), ui, app, {
         let b = &mut app.browser;

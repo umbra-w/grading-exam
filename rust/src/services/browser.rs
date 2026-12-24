@@ -216,6 +216,19 @@ fn selector_js(selector: &str, action: &str) -> String {
     }
 }
 
+fn sync_snapshot_url(session: Option<&mut Session>, snapshot: &mut BrowserStateSnapshot) -> bool {
+    let Some(s) = session else { return false };
+    if matches!(s.child.try_wait(), Ok(Some(_))) {
+        return false;
+    }
+    let Ok(cur) = s.client.page_url() else { return false };
+    if cdp::is_blank_or_internal_url(&cur) || cur == snapshot.url {
+        return false;
+    }
+    snapshot.url = cur;
+    true
+}
+
 fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, data_dir: PathBuf) {
     let mut session: Option<Session> = None;
     let mut snapshot = BrowserStateSnapshot::default();
@@ -225,7 +238,17 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
         let _ = tx.send(BrowserEvent::State(snapshot.clone()));
     };
 
-    while let Ok(cmd) = rx.recv() {
+    loop {
+        let cmd = match rx.recv_timeout(Duration::from_millis(800)) {
+            Ok(cmd) => cmd,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if pending_pick.is_none() && sync_snapshot_url(session.as_mut(), &mut snapshot) {
+                    emit_state(&tx, &snapshot);
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         match cmd {
             BrowserCommand::Open { url, kernel } => {
                 // 先关闭旧会话
@@ -239,9 +262,18 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                 let exe = match cdp::find_browser(kernel) {
                     Some(e) => e,
                     None => {
+                        let alt = match kernel {
+                            BrowserKernel::Chrome => BrowserKernel::Edge,
+                            BrowserKernel::Edge => BrowserKernel::Chrome,
+                        };
+                        let hint = if cdp::find_browser(alt).is_some() {
+                            format!("未找到 {}（检测到本机已安装 {}，请切换内核后再打开）", kernel.label(), alt.label())
+                        } else {
+                            format!("未找到 {}（请先安装，或确认默认安装路径）", kernel.label())
+                        };
                         let _ = tx.send(BrowserEvent::Opened {
                             ok: false,
-                            error: Some(format!("未找到 {}（请先安装，或确认默认安装路径）", kernel.label())),
+                            error: Some(hint),
                             url: url.clone(),
                             kernel,
                         });
@@ -288,7 +320,15 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                 let _ = client.call("Runtime.enable", json!({}));
                 let _ = client.call("Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
                 // 保存 origin → 拾取配置（跨会话复用）。
-                let actual_url = client.page_url().unwrap_or(norm.clone());
+                // 若启动瞬间仍处于 about:blank / 内部页，保留调用方传入的真实网址，避免把输入框冲成 about:blank。
+                let raw_url = client.page_url().unwrap_or_default();
+                let actual_url = if cdp::is_blank_or_internal_url(&raw_url) && !cdp::is_blank_or_internal_url(&norm) {
+                    norm.clone()
+                } else if !raw_url.trim().is_empty() {
+                    raw_url
+                } else {
+                    norm.clone()
+                };
                 snapshot.open = true;
                 snapshot.url = actual_url.clone();
                 snapshot.kernel = kernel;
@@ -398,6 +438,7 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
                 pending_pick = None;
                 snapshot.pending_pick = None;
                 snapshot.picks.insert(kind, pick.clone());
+                let _ = sync_snapshot_url(session.as_mut(), &mut snapshot);
                 emit_state(&tx, &snapshot);
                 let _ = tx.send(BrowserEvent::Pick(pick));
             }

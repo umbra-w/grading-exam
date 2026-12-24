@@ -90,14 +90,97 @@ fn collect_browser_candidates(
     out
 }
 
-/// 在 Windows 常见安装目录（ProgramFiles、ProgramFiles(x86)、ProgramW6432、LOCALAPPDATA）
-/// 与 PATH 中查找 `chrome.exe` / `msedge.exe`。找不到返回 `None`。
+#[cfg(windows)]
+fn parse_app_path_value(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
+}
+
+#[cfg(windows)]
+fn reg_get_app_path(hive: isize, sub_key: &str) -> Option<PathBuf> {
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+    const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut u8,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+    let sub: Vec<u16> = sub_key.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    let mut size: u32 = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            hive,
+            sub.as_ptr(),
+            std::ptr::null(),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let len = (size as usize / std::mem::size_of::<u16>()).min(buf.len());
+    let text = String::from_utf16_lossy(&buf[..len]);
+    let text = text.trim_end_matches('\0');
+    parse_app_path_value(text)
+}
+
+#[cfg(windows)]
+fn find_browser_in_registry(exe: &str) -> Option<PathBuf> {
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as isize;
+    let keys = [
+        (HKEY_LOCAL_MACHINE, format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}")),
+        (HKEY_CURRENT_USER, format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}")),
+        (HKEY_LOCAL_MACHINE, format!(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\{exe}")),
+    ];
+    keys.into_iter()
+        .filter_map(|(hive, key)| reg_get_app_path(hive, &key))
+        .find(|p| p.is_file())
+}
+
+/// 在 Windows 常见安装目录（ProgramFiles、ProgramFiles(x86)、ProgramW6432、LOCALAPPDATA）、
+/// PATH 以及注册表 `App Paths` 中查找 `chrome.exe` / `msedge.exe`。找不到返回 `None`。
 ///
 /// 只认系统安装的 Chrome / Edge，不会回退到 Electron 或 WebView2。
 pub fn find_browser(kernel: BrowserKernel) -> Option<PathBuf> {
     let env = |name: &str| std::env::var_os(name);
     let candidates = collect_browser_candidates(kernel, &env, std::env::var_os("PATH"));
-    candidates.into_iter().find(|p| p.is_file())
+    if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+        return Some(found);
+    }
+    #[cfg(windows)]
+    {
+        return find_browser_in_registry(browser_exe_name(kernel));
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// 检测启动时的默认浏览器内核：优先 Chrome；未装 Chrome 但装了 Edge 时自动选 Edge。
+pub fn detect_default_kernel() -> BrowserKernel {
+    if find_browser(BrowserKernel::Chrome).is_some() {
+        BrowserKernel::Chrome
+    } else if find_browser(BrowserKernel::Edge).is_some() {
+        BrowserKernel::Edge
+    } else {
+        BrowserKernel::Chrome
+    }
 }
 
 /// 绑定 `127.0.0.1:0` 让系统分配一个空闲端口，随即释放，返回端口号。
@@ -353,12 +436,24 @@ pub fn list_targets(port: u16) -> Result<Vec<Value>, String> {
     http_get_json_list(port, Duration::from_secs(2))
 }
 
+/// 判断 URL 是否是空白页或浏览器内部页（不适合作为平台真实地址覆盖输入框）。
+pub fn is_blank_or_internal_url(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.is_empty()
+        || u.starts_with("about:")
+        || u.starts_with("devtools://")
+        || u.starts_with("chrome://")
+        || u.starts_with("edge://")
+        || u.starts_with("chrome-extension://")
+        || u.starts_with("edge-extension://")
+}
+
 /// 纯函数：从 `/json/list` 的 target 数组里挑选一个 `type == "page"` 的 target 的
 /// `webSocketDebuggerUrl`。
 ///
-/// 优先返回非内部页（不是 `chrome://`、`edge://`、`devtools://` 等）：刚启动时可能同时
-/// 存在新标签页和调用方传入的网址，挑错会操作到空白页。只有内部页可选时才退而求其次。
-fn pick_page_ws_url(targets: &[Value]) -> Option<String> {
+/// `allow_fallback` 为 `false` 时只选外部真实页（排除 `about:blank`、`chrome://`、`edge://`、
+/// `devtools://` 等）；为 `true` 时若无外部页则退回空白/内部页。
+fn pick_page_ws_url_with_mode(targets: &[Value], allow_fallback: bool) -> Option<String> {
     let mut fallback: Option<String> = None;
     for target in targets {
         if target.get("type").and_then(Value::as_str) != Some("page") {
@@ -372,34 +467,40 @@ fn pick_page_ws_url(targets: &[Value]) -> Option<String> {
             continue;
         };
         let page_url = target.get("url").and_then(Value::as_str).unwrap_or("");
-        let is_internal = page_url.starts_with("devtools://")
-            || page_url.starts_with("chrome://")
-            || page_url.starts_with("edge://")
-            || page_url.starts_with("chrome-extension://")
-            || page_url.starts_with("edge-extension://");
-        if !is_internal {
+        if !is_blank_or_internal_url(page_url) {
             return Some(ws_url.to_string());
         }
         if fallback.is_none() {
             fallback = Some(ws_url.to_string());
         }
     }
-    fallback
+    if allow_fallback { fallback } else { None }
+}
+
+/// 纯函数：从 `/json/list` 中优先挑外部真实页，只有空白/内部页时退而求其次。
+#[cfg(test)]
+fn pick_page_ws_url(targets: &[Value]) -> Option<String> {
+    pick_page_ws_url_with_mode(targets, true)
 }
 
 /// 轮询 `http://127.0.0.1:<port>/json/list`，直到出现 `type == "page"` 的 target，
 /// 返回它的 `webSocketDebuggerUrl`；超时返回中文错误（带端口与最后一次探测失败原因）。
+///
+/// 前 2.5 秒（或超时一半）内优先等待非 `about:blank`/非内部页，防止 Edge/Chrome
+/// `--new-window <url>` 首帧仍处于 `about:blank` 时就抢连导致地址栏变成空白页。
 pub fn wait_for_page_target(port: u16, timeout: Duration) -> Result<String, String> {
     let started = Instant::now();
     let deadline = started + timeout;
+    let fallback_after = Duration::from_millis(2500).min(timeout / 2);
     loop {
+        let allow_fallback = started.elapsed() >= fallback_after;
         let last_error = match http_get_json_list(port, HTTP_PROBE_TIMEOUT) {
             Ok(targets) => {
-                if let Some(ws_url) = pick_page_ws_url(&targets) {
+                if let Some(ws_url) = pick_page_ws_url_with_mode(&targets, allow_fallback) {
                     return Ok(ws_url);
                 }
                 format!(
-                    "调试端口已响应，但暂时没有带 webSocketDebuggerUrl 的 page target（共 {} 个 target）",
+                    "调试端口已响应，但暂时没有合适的 page target（共 {} 个 target）",
                     targets.len()
                 )
             }
@@ -1314,6 +1415,38 @@ mod tests {
             pick_page_ws_url(&targets[1..2]).as_deref(),
             Some("ws://127.0.0.1:9222/devtools/page/NEWTAB")
         );
+
+        // about:blank 与真实页并存时优先真实页；allow_fallback=false 时不抓 about:blank
+        let blank_and_real = vec![
+            json!({"type": "page", "url": "about:blank", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/BLANK"}),
+            json!({"type": "page", "url": "https://yj5.7net.cc/#/marking", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/REAL"}),
+        ];
+        assert_eq!(
+            pick_page_ws_url_with_mode(&blank_and_real, false).as_deref(),
+            Some("ws://127.0.0.1:9222/devtools/page/REAL")
+        );
+        assert_eq!(
+            pick_page_ws_url_with_mode(&blank_and_real[..1], false),
+            None
+        );
+        assert_eq!(
+            pick_page_ws_url_with_mode(&blank_and_real[..1], true).as_deref(),
+            Some("ws://127.0.0.1:9222/devtools/page/BLANK")
+        );
+        assert!(is_blank_or_internal_url(""));
+        assert!(is_blank_or_internal_url("about:blank"));
+        assert!(is_blank_or_internal_url("edge://newtab/"));
+        assert!(!is_blank_or_internal_url("https://www.7net.cc"));
+        assert!(!is_blank_or_internal_url("file:///tmp/test.html"));
+
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                parse_app_path_value("  \"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\"  "),
+                Some(PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
+            );
+            assert_eq!(parse_app_path_value("   \"\"  "), None);
+        }
 
         // 没有 page / 缺少 webSocketDebuggerUrl / 空数组 → None
         assert_eq!(pick_page_ws_url(&targets[..1]), None);

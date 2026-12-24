@@ -7,6 +7,7 @@ use crate::core::geometry::{FillVerdict, classify_error, throttled_delay, verify
 use crate::core::submit_guard::{GuardProbe, GuardState, TransactionalSubmitGuard};
 use crate::services::ai;
 use crate::services::browser::{BrowserCommand, BrowserEvent, BrowserHandle};
+use crate::services::cdp;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, NoticeKind};
 use crate::ui::GradingApp;
@@ -171,7 +172,7 @@ impl BrowserState {
             open: false,
             connecting: false,
             url_input: String::new(),
-            kernel: BrowserKernel::Chrome,
+            kernel: cdp::detect_default_kernel(),
             preset: 3,
             snapshot: BrowserStateSnapshot::default(),
             mode: ad.mode,
@@ -761,7 +762,10 @@ pub fn poll(app: &mut GradingApp) {
                 app.browser.open = ok;
                 app.browser.connecting = false;
                 if ok {
-                    app.browser.url_input = url.clone();
+                    app.browser.last_error = None;
+                    if !cdp::is_blank_or_internal_url(&url) || app.browser.url_input.trim().is_empty() {
+                        app.browser.url_input = url.clone();
+                    }
                     app.log(LogLevel::Ok, format!("阅卷浏览器已打开（{}）：{url}", kernel.label()));
                 } else {
                     let msg = error.unwrap_or_else(|| "打开浏览器失败".into());
@@ -780,7 +784,18 @@ pub fn poll(app: &mut GradingApp) {
                 app.log(LogLevel::Info, "阅卷浏览器已关闭");
             }
             BrowserEvent::State(s) => {
+                let prev_url = app.browser.snapshot.url.clone();
                 app.browser.open = s.open;
+                // 浏览器里跳转到了新页面时，自动同步地址栏（但用户正在手动编辑时不冲掉输入）。
+                if s.open
+                    && !cdp::is_blank_or_internal_url(&s.url)
+                    && s.url != prev_url
+                    && (app.browser.url_input.trim().is_empty()
+                        || cdp::is_blank_or_internal_url(&app.browser.url_input)
+                        || app.browser.url_input == prev_url)
+                {
+                    app.browser.url_input = s.url.clone();
+                }
                 app.browser.snapshot = s;
             }
             BrowserEvent::Pick(pick) => {
@@ -792,6 +807,10 @@ pub fn poll(app: &mut GradingApp) {
             }
             BrowserEvent::Navigated { ok, url, error } => {
                 if ok {
+                    app.browser.last_error = None;
+                    if !cdp::is_blank_or_internal_url(&url) {
+                        app.browser.url_input = url.clone();
+                    }
                     app.log(LogLevel::Info, format!("已导航到 {url}"));
                 } else {
                     let msg = error.unwrap_or_else(|| "导航失败".into());
@@ -1382,7 +1401,10 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                     widgets::combo(ui, &p, "browser-kernel", cur.label(), w, |ui| {
                         for k in [BrowserKernel::Chrome, BrowserKernel::Edge] {
                             if ui.selectable_label(app.browser.kernel == k, k.label()).clicked() {
-                                app.browser.kernel = k;
+                                if app.browser.kernel != k {
+                                    app.browser.kernel = k;
+                                    app.browser.last_error = None;
+                                }
                             }
                         }
                     });
@@ -1415,6 +1437,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                         if widgets::primary_button(ui, &p, if app.browser.connecting { "打开中…" } else { btn_label }, can_open).clicked() {
                             if let Some(h) = &app.browser.handle {
                                 app.browser.prev_shot_hash.clear();
+                                app.browser.last_error = None;
                                 app.browser.connecting = true;
                                 h.send(BrowserCommand::Open { url: app.browser.url_input.clone(), kernel: app.browser.kernel });
                             }
