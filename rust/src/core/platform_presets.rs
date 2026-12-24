@@ -118,29 +118,31 @@ fn build_presets() -> Vec<PlatformPreset> {
             default_url: "https://www.7net.cc/build/aggregate/index/index.html".into(),
             selectors: SelectorChains {
                 question_area: ss(&[
+                    "#ModuleMarkingID canvas.lower-canvas",
+                    "#paperImage .reviewimg img",
+                    "#paperimag img",
                     "#imgPaper",
                     ".paper-box img",
                     "#mainImg",
-                    ".paper-viewer img",
-                    ".marking-content img",
                 ]),
                 score_input: ss(&[
+                    r#".scoreTitlesContainer input[id^="inputScoreRef_"]"#,
+                    r#"#dutailBot input[id^="tbs"]"#,
+                    "#txtDFen",
+                    "#txtGFen",
                     "#txtScore",
                     "input.input-score",
-                    "#giveScore",
-                    ".score-box input",
-                    "input[id*=\"Score\"]",
                 ]),
                 submit_button: ss(&[
+                    "div.scoreSaveContainer > button.saveScoreBtn",
+                    "button.saveScoreBtn",
+                    "#subfen",
                     "#btnSubmit",
                     ".btn-save-score",
-                    "#btnSave",
-                    ".btn-next",
-                    "button.save-btn",
                 ]),
             },
             default_throttle_ms: 1800,
-            notes: "七天网络（www.7net.cc / yj5.7net.cc）：新版答题卡画在 Canvas 上，题目区域需用坐标模式截取；分数框与提交按钮仍可用元素拾取。".into(),
+            notes: "七天网络 5.0（yj5.7net.cc）：主文档渲染，无 iframe；答题卡在 Fabric.js 双 canvas 上，分数框与提交按钮为 Element Plus 控件。".into(),
         },
         PlatformPreset {
             id: "generic".into(),
@@ -300,10 +302,11 @@ mod tests {
         assert!(h.selectors.submit_button.contains(&".btn-submit-score".to_string()));
 
         let q = get_platform_preset_by_id("qitian");
-        assert!(q.selectors.question_area.contains(&"#imgPaper".to_string()));
-        assert!(q.selectors.score_input.contains(&"#giveScore".to_string()));
-        assert!(q.notes.contains("Canvas"));
-        assert!(q.notes.contains("坐标"));
+        assert!(q.selectors.question_area.contains(&"#ModuleMarkingID canvas.lower-canvas".to_string()));
+        assert!(q.selectors.score_input.contains(&r#".scoreTitlesContainer input[id^="inputScoreRef_"]"#.to_string()));
+        assert!(q.selectors.submit_button.contains(&"div.scoreSaveContainer > button.saveScoreBtn".to_string()));
+        assert!(q.notes.contains("canvas"));
+        assert!(q.notes.contains("yj5.7net.cc"));
 
         let g = get_platform_preset_by_id("generic");
         assert!(g.selectors.score_input.contains(&"input[type=\"number\"]".to_string()));

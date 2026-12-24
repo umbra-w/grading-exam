@@ -452,12 +452,145 @@ impl PlatformAdapter for QitianReviewAdapter {
     }
 }
 
+/* ------------------------------------------------------- 七天网络 5.0（yj5） */
+
+/// 2026-12-25 在 `yj5.7net.cc/#/marking`（已评阅记录回看视图，只读探测）确认的选择器。
+/// ⚠ 待阅卷态的真实填分与提交尚未验证。
+pub struct Qitian5Selectors {
+    pub answer_canvas: &'static str,
+    pub score_input: &'static str,
+    pub submit: &'static str,
+    pub question_id_badge: &'static str,
+}
+
+pub const QITIAN5_SELECTORS: Qitian5Selectors = Qitian5Selectors {
+    answer_canvas: "#ModuleMarkingID canvas.lower-canvas",
+    score_input: r#".scoreTitlesContainer input[id^="inputScoreRef_"]"#,
+    submit: "div.scoreSaveContainer > button.saveScoreBtn",
+    question_id_badge: "div.id-container",
+};
+
+fn hash_query_param(url: &Url, name: &str) -> Option<String> {
+    let frag = url.fragment()?;
+    let q = frag.split_once('?')?.1;
+    url::form_urlencoded::parse(q.as_bytes())
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+}
+
+pub struct Qitian5Adapter;
+
+impl PlatformAdapter for Qitian5Adapter {
+    fn id(&self) -> &'static str {
+        "qitian5"
+    }
+
+    fn name(&self) -> &'static str {
+        "七天网络 5.0"
+    }
+
+    fn matches(&self, url: &Url) -> bool {
+        let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+            return false;
+        };
+        if host != "yj5.7net.cc" {
+            return false;
+        }
+        url.fragment()
+            .is_some_and(|f| f.starts_with("/marking"))
+    }
+
+    fn detect(&self, dom: &dyn PageDom) -> bool {
+        let has_canvas = !query_all_ok(dom, QITIAN5_SELECTORS.answer_canvas).is_empty();
+        let has_input = !query_all_ok(dom, QITIAN5_SELECTORS.score_input).is_empty();
+        let has_submit = !query_all_ok(dom, QITIAN5_SELECTORS.submit).is_empty();
+        has_canvas && has_input && has_submit
+    }
+
+    fn read_task_key(&self, url: &Url, _dom: &dyn PageDom) -> Option<String> {
+        let exam_guid = hash_query_param(url, "examGuid").filter(|s| !s.is_empty())?;
+        let tz = hash_query_param(url, "tz").filter(|s| !s.is_empty())?;
+        let km = hash_query_param(url, "km").unwrap_or_default();
+        Some(format!("qitian5|{exam_guid}|{km}|{tz}"))
+    }
+
+    fn read_paper(&self, dom: &dyn PageDom) -> Option<PaperSnapshot> {
+        // 5.0 用 Fabric.js canvas 绘制题图，DOM 中无 img src；用试题 ID 徽章作为身份占位，
+        // 真正的卷面内容锁应以截图指纹为准（submit_guard 闸门 1）。
+        let badge = dom
+            .query_first(QITIAN5_SELECTORS.question_id_badge)
+            .ok()
+            .flatten()
+            .map(|el| dom.text_content(el).trim().to_string())
+            .filter(|s| !s.is_empty())?;
+        snapshot_of(&[Some(format!("qitian5:{badge}"))])
+    }
+
+    fn read_score_units(&self, dom: &dyn PageDom) -> Vec<ScoreUnit> {
+        let mut units = Vec::new();
+        for el in query_all_ok(dom, QITIAN5_SELECTORS.score_input) {
+            if !is_visible(dom, el) {
+                continue;
+            }
+            let id = dom
+                .attr(el, "id")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("inputScoreRef:{}", units.len() + 1));
+            units.push(ScoreUnit {
+                id,
+                label: String::new(),
+                max_score: None,
+            });
+        }
+        units
+    }
+
+    fn check_submit(&self, dom: &dyn PageDom, expected: &PaperSnapshot) -> SubmitCheck {
+        let mut reasons = Vec::new();
+        match self.read_paper(dom) {
+            None => reasons.push("读不到试题 ID 徽章（div.id-container）".to_string()),
+            Some(paper) if paper.identity != expected.identity => {
+                reasons.push("试题 ID 已变化：当前页不是评分时的那份卷".to_string());
+            }
+            _ => {}
+        }
+        let units = self.read_score_units(dom);
+        if units.is_empty() {
+            reasons.push("没有找到任何分数输入框".to_string());
+        }
+        let mut values = Vec::with_capacity(units.len());
+        for unit in &units {
+            let raw = dom
+                .element_by_id(&unit.id)
+                .map(|el| dom.input_value(el))
+                .unwrap_or_default();
+            let value = parse_score(&raw);
+            values.push(value);
+            if value.is_none() {
+                reasons.push(format!("{} 的分数为空或不是纯数值（读到「{raw}」）", unit.id));
+            }
+        }
+        match dom.query_first(QITIAN5_SELECTORS.submit).ok().flatten() {
+            None => reasons.push("找不到提交按钮 button.saveScoreBtn".to_string()),
+            Some(el) if dom.is_disabled(el) => reasons.push("提交按钮处于禁用状态".to_string()),
+            _ => {}
+        }
+        SubmitCheck {
+            ok: reasons.is_empty(),
+            reasons,
+            values,
+        }
+    }
+}
+
 /* ---------------------------------------------------------------- 注册表 */
 
 pub static QITIAN_ADAPTER: QitianAdapter = QitianAdapter;
 pub static QITIAN_REVIEW_ADAPTER: QitianReviewAdapter = QitianReviewAdapter;
+pub static QITIAN5_ADAPTER: Qitian5Adapter = Qitian5Adapter;
 
-static ADAPTERS: [&'static dyn PlatformAdapter; 2] = [&QITIAN_REVIEW_ADAPTER, &QITIAN_ADAPTER];
+static ADAPTERS: [&'static dyn PlatformAdapter; 3] =
+    [&QITIAN5_ADAPTER, &QITIAN_REVIEW_ADAPTER, &QITIAN_ADAPTER];
 
 pub fn list_adapters() -> &'static [&'static dyn PlatformAdapter] {
     &ADAPTERS
@@ -519,12 +652,35 @@ mod tests {
         let record = Url::parse("https://yj.7net.cc/record?km=%E7%94%9F%E7%89%A9&th=20").unwrap();
         let yj5_review = Url::parse("https://yj5.7net.cc/Review").unwrap();
         let yj5_record = Url::parse("https://yj5.7net.cc/record").unwrap();
+        let yj5_marking = Url::parse("https://yj5.7net.cc/#/marking?examGuid=abc&km=%E7%94%9F%E7%89%A9&tz=137").unwrap();
         let unknown = Url::parse("https://example.com/Review").unwrap();
 
         assert_eq!(resolve_adapter(&review).unwrap().unwrap().id(), "qitian");
         assert_eq!(resolve_adapter(&record).unwrap().unwrap().id(), "qitian-review");
         assert!(resolve_adapter(&yj5_review).unwrap().is_none());
         assert_eq!(resolve_adapter(&yj5_record).unwrap().unwrap().id(), "qitian-review");
+        assert_eq!(resolve_adapter(&yj5_marking).unwrap().unwrap().id(), "qitian5");
+        assert_eq!(
+            QITIAN5_ADAPTER.read_task_key(&yj5_marking, &DummyDom).as_deref(),
+            Some("qitian5|abc|生物|137")
+        );
         assert!(resolve_adapter(&unknown).unwrap().is_none());
+    }
+
+    struct DummyDom;
+    impl PageDom for DummyDom {
+        fn query_all(&self, _: &str) -> Result<Vec<ElRef>, crate::core::selector::SelectorError> { Ok(vec![]) }
+        fn matches(&self, _: ElRef, _: &str) -> Result<bool, crate::core::selector::SelectorError> { Ok(false) }
+        fn tag_name(&self, _: ElRef) -> String { String::new() }
+        fn attr(&self, _: ElRef, _: &str) -> Option<String> { None }
+        fn text_content(&self, _: ElRef) -> String { String::new() }
+        fn parent(&self, _: ElRef) -> Option<ElRef> { None }
+        fn children(&self, _: ElRef) -> Vec<ElRef> { vec![] }
+        fn element_by_id(&self, _: &str) -> Option<ElRef> { None }
+        fn bounding_rect(&self, _: ElRef) -> crate::core::selector::BoundingRect { crate::core::selector::BoundingRect { width: 0.0, height: 0.0 } }
+        fn computed_style(&self, _: ElRef) -> crate::core::selector::ComputedStyle { crate::core::selector::ComputedStyle { display: String::new(), visibility: String::new() } }
+        fn input_value(&self, _: ElRef) -> String { String::new() }
+        fn is_disabled(&self, _: ElRef) -> bool { false }
+        fn title(&self) -> String { String::new() }
     }
 }

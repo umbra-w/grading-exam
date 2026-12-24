@@ -11,7 +11,7 @@
 
 use crate::core::adapters::{
     max_score_from_onkeydown, snapshot_of, stable_image_key, PaperSnapshot, ScoreUnit,
-    QITIAN_REVIEW_SELECTORS, QITIAN_SELECTORS,
+    QITIAN5_SELECTORS, QITIAN_REVIEW_SELECTORS, QITIAN_SELECTORS,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -38,6 +38,12 @@ pub fn selectors_of(adapter_id: &str) -> Option<ProbeSelectors> {
             score_input: vec![QITIAN_REVIEW_SELECTORS.score_input],
             submit: vec![],
             max_score_attr: Some("onkeydown"),
+        }),
+        "qitian5" => Some(ProbeSelectors {
+            image: vec![QITIAN5_SELECTORS.answer_canvas],
+            score_input: vec![QITIAN5_SELECTORS.score_input],
+            submit: vec![QITIAN5_SELECTORS.submit],
+            max_score_attr: None,
         }),
         _ => None,
     }
