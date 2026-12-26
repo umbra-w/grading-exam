@@ -21,6 +21,14 @@
 - 本地 HTTP 服务和无头 Edge 覆盖重复提交拦截、确认期间分数改变、写盘失败、同主机不同端口的跨源 iframe（`rust/tests/browser_flow.rs:105`、`:275`、`:346`）。
 - 在仓库根执行 `npm.cmd run typecheck`，退出码 0。执行 `npm.cmd test`，55 个测试文件、1,223 项通过。仅修复仓库改名后本机失效的 1,554 个依赖目录链接，未升级 Electron 依赖。
 
+### 2026-12-26 · 窗口、任务栏和文件图标
+
+Windows 标题栏和 EXE 采用 A 版金色折角星猫的通用描边图。悬浮窗和侧栏跟随应用深浅色，任务栏单独读取 Windows 任务栏模式（`rust/ui/app.slint:62`、`:104`、`:145`、`rust/src/ui_slint/mod.rs:112`、`:164`）。Electron 打包前同步 Rust 发布图标，避免旧生成器覆盖星猫（`scripts/make_icon.ps1:7`）。
+
+- 仓库根执行 `npm.cmd run icon`，金色折角、眼睛、对勾、深浅轮廓、30 帧 ICO 以及打包副本校验通过（`scripts/check_icon.ps1:47`、`:69`、`:99`）。
+- 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，783 项库测试、13 项集成测试通过，0 失败、0 忽略。`cargo build --offline --release --bin starpaper` 退出码 0。独立复查零 P0/P1。
+- Windows 实测新 EXE 的资源组 1、3、4 各 10 帧与源 ICO 内容一致（`rust/build.rs:23`、`:32`、`:33`）。在深色任务栏下用 `WM_GETICON` 读回窗口和任务栏图标，分别为 256 × 256、48 × 48 像素，均含金色折角。程序正常退出。浅色任务栏只验证资源，未切换系统设置。
+
 ### 2026-12-26 · 星猫图标与跟随系统
 
 Windows 主界面左上角改用 A 版金色折角星猫。侧栏按深浅切换两份 SVG，风格仍可选靛墨、黛蓝、绛紫（`rust/ui/app.slint:145`、`rust/src/ui_slint/mod.rs:62`）。任务栏图标仍跟随 Windows 任务栏模式（`rust/src/ui_slint/mod.rs:112`）。

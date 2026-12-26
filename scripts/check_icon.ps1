@@ -1,19 +1,9 @@
-# 用像素统计校验 StarPaper 图标（png + ico + 三种主题 Logo）。
-#
-# 当前图标来自用户提供的图稿：圆角方形渐变底板 + 镂空纸页 + 深色描边 + 黄色星星。
-# 检查项：
-#   1. 256×256，四角透明、中心不透明（圆角外透明）
-#   2. 有深色描边、有黄色星星；白纸区域已挖空（白色残留很少），透明区域明显增多
-#      —— 纸页内部透明，浅色/深色背景下会透出背景
-#   3. icon.ico 是多尺寸 PNG-in-ICO，build/icon.png 与 rust/assets/icon.png 一致
-#   4. 三种主题 Logo 的 PNG 与 SVG 都存在，且与母版一致
+# 校验金色折角星猫、Windows 多尺寸图标与 Electron 打包副本。
 Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $p = Join-Path $root 'rust\assets\icon.png'
-$icoPath = Join-Path $root 'rust\assets\icon.ico'
-$buildPng = Join-Path $root 'build\icon.png'
 $iconDir = Join-Path $root 'rust\ui\icons'
 
 $fail = @()
@@ -40,9 +30,9 @@ for ($y = 0; $y -lt $h; $y++) {
 }
 function Share([int]$n) { return [math]::Round(100.0 * $n / $total, 2) }
 Write-Host ("  透明      {0,7} px  {1,6}%" -f $transparent, (Share $transparent))
-Write-Host ("  深色描边  {0,7} px  {1,6}%" -f $dark, (Share $dark))
-Write-Host ("  黄色星星  {0,7} px  {1,6}%" -f $yellow, (Share $yellow))
-Write-Host ("  白色纸面  {0,7} px  {1,6}%" -f $white, (Share $white))
+Write-Host ("  深色猫脸  {0,7} px  {1,6}%" -f $dark, (Share $dark))
+Write-Host ("  金色折角  {0,7} px  {1,6}%" -f $yellow, (Share $yellow))
+Write-Host ("  米白线条  {0,7} px  {1,6}%" -f $white, (Share $white))
 Write-Host ("  蓝紫底板  {0,7} px  {1,6}%" -f $bg, (Share $bg))
 Write-Host ("  其它过渡  {0,7} px  {1,6}%" -f $other, (Share $other))
 
@@ -50,51 +40,67 @@ Write-Host ("  其它过渡  {0,7} px  {1,6}%" -f $other, (Share $other))
 $cornerA = @($bmp.GetPixel(0, 0).A, $bmp.GetPixel($w - 1, 0).A, $bmp.GetPixel(0, $h - 1).A, $bmp.GetPixel($w - 1, $h - 1).A)
 $centerA = $bmp.GetPixel([int]($w / 2), [int]($h / 2)).A
 Write-Host ("  四角 alpha: {0}  中心 alpha: {1}" -f ($cornerA -join ','), $centerA)
-if ($cornerA | Where-Object { $_ -gt 8 }) { $fail += '四角不透明（应去掉纸页外白底）' }
+if ($cornerA | Where-Object { $_ -gt 8 }) { $fail += '四角不透明' }
 if ($centerA -lt 200) { $fail += '中心透明（图稿没画上）' }
 
-# 2. 图稿元素占比（按 256×256 实测调过阈值）
-if ((Share $dark) -lt 6) { $fail += "深色描边占比过低（$(Share $dark)%）" }
-if ((Share $yellow) -lt 1) { $fail += "黄色星星占比过低（$(Share $yellow)%）" }
-if ((Share $white) -gt 5) { $fail += "白色残留过多（$(Share $white)%）—— 纸面可能没有镂空" }
-if ((Share $bg) -lt 25) { $fail += "圆角底板占比过低（$(Share $bg)%）—— 底板可能没画上" }
-if ((Share $transparent) -lt 38) { $fail += "透明区域过少（$(Share $transparent)%）—— 纸面可能没有镂空" }
-$bmp.Dispose()
-
-# 3. ICO 多尺寸与 build 副本一致
-if (-not (Test-Path $icoPath)) { $fail += '缺少 rust/assets/icon.ico' }
-else {
-    $bytes = [System.IO.File]::ReadAllBytes($icoPath)
-    if ($bytes.Length -lt 6) { $fail += 'icon.ico 过短' }
-    else {
-        $count = [BitConverter]::ToUInt16($bytes, 4)
-        Write-Host "  icon.ico 帧数: $count"
-        if ($count -lt 8) { $fail += "icon.ico 只有 $count 个尺寸，偏少" }
-        for ($i = 0; $i -lt $count; $i++) {
-            $off = 6 + 16 * $i
-            $len = [BitConverter]::ToUInt32($bytes, $off + 8)
-            $pos = [BitConverter]::ToUInt32($bytes, $off + 12)
-            if ($pos + $len -gt $bytes.Length -or [BitConverter]::ToUInt32($bytes, $pos) -ne 0x474E5089) {
-                $fail += "icon.ico 第 $i 帧不是有效的 PNG"
-                break
-            }
-        }
+# 2. 图稿的形状与颜色。按 100 × 100 的 SVG 坐标取折角、眼睛、嘴和顶部轮廓。
+function Test-StarcatPixels([System.Drawing.Bitmap]$image, [bool]$darkBackground) {
+    $scale = $image.Width / 100
+    $fold = $image.GetPixel([int](69*$scale), [int](29*$scale))
+    if ($fold.A -lt 230 -or $fold.R -lt 230 -or $fold.G -lt 175 -or $fold.B -gt 155) { '右耳缺少金色折角' }
+    foreach ($pt in @(@(31,42), @(69,42), @(48,64))) {
+        $c = $image.GetPixel([int]($pt[0]*$scale), [int]($pt[1]*$scale))
+        if ($c.A -lt 230 -or $c.B -lt 200 -or $c.R -lt 220) { '笑眼或对勾嘴缺失' }
+    }
+    $rim = $image.GetPixel([int](50*$scale), [int](19*$scale))
+    if ($rim.A -lt 230 -or ($darkBackground -and $rim.R -lt 220) -or (-not $darkBackground -and $rim.R -gt 55)) {
+        '轮廓与背景模式不匹配'
     }
 }
-if (-not (Test-Path $buildPng)) { $fail += '缺少 build/icon.png' }
-else {
-    $a = (Get-FileHash $p -Algorithm SHA256).Hash
-    $b = (Get-FileHash $buildPng -Algorithm SHA256).Hash
-    if ($a -ne $b) { $fail += 'build/icon.png 与 rust/assets/icon.png 不一致（重新运行 pnpm icon）' }
-}
+if ((Share $dark) -lt 30) { $fail += '深色猫脸占比过低' }
+if ((Share $yellow) -lt 1 -or (Share $yellow) -gt 3) { $fail += '金色折角面积异常' }
+if ((Share $white) -lt 12 -or (Share $white) -gt 24) { $fail += '米白线条面积异常' }
+if ((Share $bg) -gt 1) { $fail += '仍有蓝紫底板' }
+if ((Share $transparent) -lt 38) { $fail += '透明区域过少' }
+$fail += @(Test-StarcatPixels $bmp $true)
+$bmp.Dispose()
 
-# 4. 三种主题 Logo
-foreach ($name in 'indigo', 'azure', 'violet') {
-    $png = Join-Path $iconDir "logo-$name.png"
-    $svg = Join-Path $iconDir "logo-$name.svg"
-    if (-not (Test-Path $png)) { $fail += "缺少 logo-$name.png" }
-    if (-not (Test-Path $svg)) { $fail += "缺少 logo-$name.svg" }
-    elseif ((Get-Content -Raw -Encoding UTF8 $svg) -notmatch 'data:image/png;base64') { $fail += "logo-$name.svg 没有内嵌图稿" }
+# 3. 应用和深浅色任务栏各有十档 PNG。检查每帧尺寸和最大帧图稿。
+$sizes = 16,20,24,32,40,48,64,96,128,256
+foreach ($name in 'icon', 'taskbar-dark', 'taskbar-light') {
+    $path = Join-Path $root "rust\assets\$name.ico"
+    $bytes = [IO.File]::ReadAllBytes($path)
+    if ($bytes.Length -lt 166 -or [BitConverter]::ToUInt32($bytes, 0) -ne 65536 -or
+        [BitConverter]::ToUInt16($bytes, 4) -ne $sizes.Count) { $fail += "$name.ico 目录无效"; continue }
+    for ($i = 0; $i -lt $sizes.Count; $i++) {
+        $off = 6 + 16 * $i
+        $len = [BitConverter]::ToUInt32($bytes, $off + 8)
+        $pos = [BitConverter]::ToUInt32($bytes, $off + 12)
+        $size = $sizes[$i]
+        if ($pos + $len -gt $bytes.Length -or $len -lt 24 -or
+            [BitConverter]::ToUInt32($bytes, $pos) -ne 0x474E5089 -or
+            $bytes[$off] -ne ($size % 256) -or $bytes[$off+1] -ne ($size % 256)) {
+            $fail += "$name.ico 第 $i 帧目录或 PNG 无效"
+            continue
+        }
+        $stream = [IO.MemoryStream]::new($bytes, $pos, $len, $false)
+        try {
+            $frame = [System.Drawing.Bitmap]::FromStream($stream)
+            try {
+                if ($frame.Width -ne $size -or $frame.Height -ne $size) { $fail += "$name.ico 第 $i 帧尺寸错误" }
+                if ($size -eq 256) { $fail += @(Test-StarcatPixels $frame ($name -ne 'taskbar-light')) }
+            } finally { $frame.Dispose() }
+        } finally { $stream.Dispose() }
+    }
+}
+foreach ($name in 'icon.png', 'icon.ico') {
+    $src = [IO.File]::ReadAllBytes((Join-Path $root "rust\assets\$name"))
+    $dst = [IO.File]::ReadAllBytes((Join-Path $root "build\$name"))
+    if (-not [System.Linq.Enumerable]::SequenceEqual[byte]($src, $dst)) { $fail += "build/$name 与发布图标不一致" }
+}
+foreach ($theme in 'light', 'dark') {
+    $svg = Join-Path $iconDir "starcat-$theme.svg"
+    if ((Get-Content -Raw -LiteralPath $svg) -notmatch '#FFD176') { $fail += "starcat-$theme.svg 缺少金色折角" }
 }
 
 if ($fail.Count) {
@@ -102,5 +108,5 @@ if ($fail.Count) {
     $fail | ForEach-Object { Write-Host "    · $_" }
     exit 1
 }
-Write-Host "`n  ✓ 图标通过：圆角方形透明底、蓝紫底板、纸面镂空、深色描边、黄色星星、ICO 多尺寸、三套主题 Logo 齐全"
+Write-Host "`n  ✓ 图标通过：金色折角星猫、深浅色任务栏、30 个 ICO 图层及打包副本"
 exit 0

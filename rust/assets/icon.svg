@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100">
-<path fill="#303044" stroke="#FFF9ED" stroke-width="2" stroke-linejoin="round" d="M12 40 Q11 28 15 15 Q17 6 25 11 L39 19 Q50 17 61 19 L75 11 Q83 6 85 15 Q89 28 88 40 L95 49 Q99 55 92 58 L83 61 Q81 67 75 71 L77 82 Q78 93 68 89 L54 83 Q50 81 46 83 L32 89 Q22 93 23 82 L25 71 Q19 67 17 61 L8 58 Q1 55 5 49 Z"/>
-<path fill="#82ACFF" d="M61 19 Q65 21 71 26 L84 36 L71 35 Q65 35 64 29 Z"/>
-<g fill="#FFF9ED"><path d="M24 50 C27 40 38 40 41 50 M59 50 C62 40 73 40 76 50" fill="none" stroke="#FFF9ED" stroke-width="5.6" stroke-linecap="round"/></g>
-<path d="M44 59 Q47 62 49 63 L57 56" fill="none" stroke="#FFF9ED" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.9"/>
+<path d="M15 38C15 29 15 19 17 12Q18.5 6 25 9.5L42 19Q50 18 58 19L75 9.5Q81.5 6 83 12C85 19 85 29 85 38L94 50Q99 57 91 60L78 65Q76 68 73 70L75.5 84Q76.5 93 68 90L54 84Q50 82 46 84L32 90Q23.5 93 24.5 84L27 70Q24 68 22 65L9 60Q1 57 6 50Z" fill="#17171B" stroke="#FFF9ED" stroke-width="4.5" stroke-linejoin="round"/>
+<path fill="#FFD176" d="M61 20Q70 24 81 37L68 35Q63 34 62.5 29Z"/>
+<path d="M24 48C27 39.5 35 39.5 38 48M62 48C65 39.5 73 39.5 76 48" fill="none" stroke="#FFF9ED" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M43 59.5L48 64.3 56.5 56" stroke="#FFF9ED" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

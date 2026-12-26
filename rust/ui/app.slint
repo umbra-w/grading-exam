@@ -101,7 +101,7 @@ export component AppWin inherits Window {
         HorizontalLayout {
             height: 32px;
             spacing: 8px;
-            Image { source: @image-url("../assets/icon.png"); width: 28px; height: 28px; }
+            Image { source: Theme.dark ? @image-url("icons/starcat-dark.svg") : @image-url("icons/starcat-light.svg"); width: 28px; height: 28px; }
             Caption { text: BrowserPage.running ? BrowserPage.stage-text : "满分 " + BrowserPage.full-score-text; horizontal-stretch: 1; }
             Input {
                 width: 88px; placeholder: "分数"; text <=> BrowserPage.manual-score-text;

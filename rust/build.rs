@@ -27,7 +27,7 @@ fn main() {
                 "1 ICON \"{}\"\n",
                 icon.display().to_string().replace('\\', "\\\\")
             );
-            // B 版笑眼星猫任务栏图标（按任务栏背景命名）：3 = 深色任务栏，4 = 浅色任务栏
+            // A 版金色折角星猫任务栏图标（按任务栏背景命名）：3 = 深色任务栏，4 = 浅色任务栏
             for (id, file) in [
                 (3, "assets/taskbar-dark.ico"),
                 (4, "assets/taskbar-light.ico"),
