@@ -145,7 +145,6 @@ export global ExamPage {
     in property <[ExamTypeRow]> by-type;
 
     callback new-exam();
-    callback preset();
     callback open-exam(string);
     callback delete-exam(string);
     callback save-exam();
@@ -303,12 +302,11 @@ export component ExamView inherits Rectangle {
                             vertical-alignment: center;
                         }
                         Rectangle { horizontal-stretch: 1; }
-                        Btn { label: "永州二模 · 生物"; active: !ExamPage.ai-busy; pressed => { ExamPage.preset(); } }
                         Btn { label: "新建任务"; primary: true; active: !ExamPage.ai-busy; pressed => { ExamPage.new-exam(); } }
                     }
                     if ExamPage.exams.length == 0 : Text {
                         height: 64px;
-                        text: "新建任务，自定义题目与答案。也可以从右上角的预置试卷开始。";
+                        text: "点击「新建任务」，设置题目与答案。";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -404,8 +402,8 @@ export component ExamView inherits Rectangle {
                     HorizontalLayout {
                         height: 58px;
                         spacing: 18px;
-                        Field { label: "任务名"; Input { text <=> ExamPage.e-title; placeholder: "如 高二生物单元测验"; } }
-                        Field { label: "学科"; Input { text <=> ExamPage.e-subject; placeholder: "如 数学 / 生物学"; } }
+                        Field { label: "任务名"; Input { text <=> ExamPage.e-title; placeholder: "输入任务名"; } }
+                        Field { label: "学科"; Input { text <=> ExamPage.e-subject; placeholder: "选填"; } }
                     }
 
                     HorizontalLayout {

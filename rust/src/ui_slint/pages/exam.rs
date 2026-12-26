@@ -414,29 +414,6 @@ fn switch_exam(ui: &AppWin, app: &mut GradingApp, target: &str) {
 /* ------------------------------------------------------------ 对外接口 */
 
 pub fn bind(ui: &AppWin, state: &SharedState) {
-    page(ui).on_preset({
-        let weak = ui.as_weak();
-        let state = state.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let mut app = state.borrow_mut();
-            pull_form(&ui, &mut app);
-            let archive = biology_preset();
-            let id = archive.exam.id.clone();
-            if app.exam.editing.as_ref().is_some_and(|a| a.exam.id == id) {
-                refresh(&ui, &app);
-                return;
-            }
-            if !app.db.exams.contains_key(&id) && !save_archive(&mut app, archive, "已创建生物试卷") {
-                refresh(&ui, &app);
-                return;
-            }
-            switch_exam(&ui, &mut app, &id);
-            if app.exam.editing.as_ref().is_some_and(|a| a.exam.id == id) {
-                notice(&ui, "全卷 100 分，非选择题逐空分值为预设，可在导入答卷前调整", false);
-            }
-        }
-    });
     page(ui).on_new_exam({
         let weak = ui.as_weak();
         let state = state.clone();
@@ -1116,21 +1093,4 @@ async fn grade_pending(mut a: ExamArchive, cfg: AIConfig) -> (ExamArchive, Token
         }
     }
     (a, usage, count)
-}
-
-// 由 src/shared/biology-yongzhou2024.ts 的 buildYongzhou2024BioExam(0) 导出。
-fn biology_preset() -> ExamArchive {
-    let mut exam: ExamDefinition = serde_json::from_str(include_str!("../../../assets/yongzhou-bio.json")).expect("内置试卷结构错误");
-    let now = now_ms();
-    exam.created_at = now;
-    exam.updated_at = now;
-    ExamArchive { version: 1, exam, updated_at: now, ..Default::default() }
-}
-#[test]
-fn preset_matches_original() {
-    let a = biology_preset();
-    assert!(exam::validate_archive(&a).is_empty());
-    assert_eq!(a.exam.questions.len(), 38);
-    assert_eq!(exam::sum_question_full_score(&a.exam.questions), 100.);
-    assert_eq!(a.exam.questions[12].partial_score, Some(2.));
 }

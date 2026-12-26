@@ -25,12 +25,24 @@ pub struct ExamState {
     pub new_answers: String,
 }
 
+fn is_unused_sample(a: &ExamArchive) -> bool {
+    a.exam.id == "bio-2024-yongzhou-2nd-mock"
+        && a.exam.created_at == a.exam.updated_at
+        && a.exam.created_at == a.updated_at
+        && a.sheets.is_empty()
+        && a.results.is_empty()
+}
+
 impl ExamState {
     pub fn refresh_from(&mut self, db: &PersistedDb) {
         let mut list: Vec<ExamSummary> = db
             .exams
             .values()
             .filter_map(|a| {
+                // 旧版点击示例即保存。只隐藏从未改动的空样卷，不修改本机档案。
+                if is_unused_sample(a) {
+                    return None;
+                }
                 let valid = exam::validate_archive(a);
                 if valid.is_empty() {
                     Some(exam::to_exam_summary(a))
@@ -295,7 +307,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                     });
                     field(&mut cols[1], &p, "学科", |ui| {
                         let w = ui.available_width();
-                        if widgets::text_input(ui, &p, &mut archive.exam.subject, "如 数学 / 生物学", w).changed() {
+                        if widgets::text_input(ui, &p, &mut archive.exam.subject, "选填", w).changed() {
                             dirty = true;
                         }
                     });
@@ -881,4 +893,31 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
         });
         ui.add_space(8.0);
     });
+}
+
+#[test]
+fn unused_sample_is_hidden_without_affecting_saved_work() {
+    let mut archive = make_new_archive();
+    archive.exam.questions.push(ExamQuestion {
+        question_id: "1".into(), index: 1, kind: QuestionType::Short, full_score: 10., ..Default::default()
+    });
+    sync_full_score(&mut archive);
+    let mut db = PersistedDb::default();
+    db.exams.insert(archive.exam.id.clone(), archive.clone());
+    let id = "bio-2024-yongzhou-2nd-mock".to_string();
+    archive.exam.id = id.clone();
+    db.exams.insert(id.clone(), archive.clone());
+    let mut state = ExamState::default();
+    state.refresh_from(&db);
+    assert_eq!(state.summaries.len(), 1);
+    assert_ne!(state.summaries[0].id, id);
+    assert_eq!(db.exams.len(), 2);
+    db.exams.get_mut(&id).unwrap().updated_at += 1;
+    state.refresh_from(&db);
+    assert_eq!(state.summaries.len(), 2);
+    archive.sheets.push(AnswerSheet { id: "s1".into(), exam_id: id.clone(), ..Default::default() });
+    assert!(!is_unused_sample(&archive));
+    archive.sheets.clear();
+    archive.results.push(StudentResult::default());
+    assert!(!is_unused_sample(&archive));
 }

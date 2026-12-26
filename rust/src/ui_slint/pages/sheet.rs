@@ -1009,11 +1009,26 @@ mod interaction {
         ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         ui.set_page(2);
         let exam = generated::ExamPage::get(&ui);
-        exam.invoke_preset();
+        assert!(!exam.get_has_open());
+        assert!(state.borrow().db.exams.is_empty());
+        exam.invoke_new_exam();
         assert!(exam.get_has_open());
+        assert!(exam.get_e_subject().is_empty());
+        assert!(state.borrow().db.exams.is_empty());
+        let id = {
+            let mut app = state.borrow_mut();
+            let a = app.exam.editing.as_mut().unwrap();
+            let q = &mut a.exam.questions[0];
+            q.kind = QuestionType::Choice;
+            q.reference_answer = Some("B".into());
+            q.full_score = 2.;
+            a.exam.id.clone()
+        };
+        exam.invoke_save_exam();
+        assert!(state.borrow().db.exams.contains_key(&id));
         exam.set_e_title("本班试卷".into());
-        exam.invoke_preset();
-        exam.invoke_preset();
+        exam.invoke_open_exam(id.clone().into());
+        exam.invoke_open_exam(id.into());
         assert_eq!(exam.get_e_title().as_str(), "本班试卷");
         exam.set_new_name("学生甲".into());
         exam.set_new_exam_no("301".into());
