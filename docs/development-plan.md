@@ -21,7 +21,18 @@
 - 本地 HTTP 服务和无头 Edge 覆盖重复提交拦截、确认期间分数改变、写盘失败、同主机不同端口的跨源 iframe（`rust/tests/browser_flow.rs:105`、`:275`、`:346`）。
 - 在仓库根执行 `npm.cmd run typecheck`，退出码 0。执行 `npm.cmd test`，55 个测试文件、1,223 项通过。仅修复仓库改名后本机失效的 1,554 个依赖目录链接，未升级 Electron 依赖。
 
-**外部验收 BLOCKED**　真实平台试运行还需本人授权的登录会话。实际模型评分质量还需可用的 AI 服务、真实答卷和教师标注。跨站独立进程 iframe 与纯 Canvas 页面没有实测。
+### 2026-12-26 · 七天网络只读验证
+
+在隔离的 Edge 会话中登录七天网络，用 StarPaper 的 CDP 客户端、页面探测脚本和解析器检查已评阅记录。旧版回评页识别到 2 张答题图和 2 个分数框，截图为 1416 × 868 像素（`rust/src/core/dom_probe.rs:36`、`rust/src/services/cdp.rs:938`）。
+
+七天 5.0 以 Canvas 显示答卷。原先缺少图片地址时探测失败，改用可见画布和试题 ID 后，回看页识别到 1 个画布、1 个分数框和提交按钮。返回任务完成页后，探测结果为无可评答卷。输入框命中检查与按钮状态查询只读取页面（`rust/src/core/dom_probe.rs:78`、`:189`、`rust/src/services/browser.rs:710`、`:750`）。
+
+两个界面的浏览器阅卷页均保留「仅限本人账号 · 首次请用试运行模式」，移除笼统的未验证提示（`rust/ui/pages/browser.slint:383`、`rust/src/ui/panels/browser.rs:1439`）。
+
+- 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，782 项库测试、13 项集成测试通过，0 失败、0 忽略。收紧试题 ID 前缀检查后，执行 `cargo test --offline --lib core::dom_probe::tests`，4 项通过，包含任务完成状态反例（`rust/src/core/dom_probe.rs:287`）。独立复查零 P0/P1。
+- `cargo build --offline --release --bin starpaper` 退出码 0。更新后的 `rust/target/release/starpaper.exe` 为 27,363,840 字节，独立数据目录下启动正常，关闭后退出码 0。
+- **真实平台读写验收 BLOCKED**　所选学校的三项任务均已完成。试运行会实际填分并回读（`rust/src/ui/panels/browser.rs:1100`），本次没有执行填分或提交，也没有向 AI 服务发送答卷。实际模型评分质量和跨站独立进程 iframe 仍待验证。
+
 
 > 2026-12-22 · Rust + egui 重构任务。旧 Electron 版（`src/`、`package.json`、`tests/`）保留作行为参照，本轮未改动。
 

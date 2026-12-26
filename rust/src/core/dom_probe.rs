@@ -7,11 +7,11 @@
 //! - 生成的注入脚本**严格只读**（不含 `click(`、`insertText`、`.value =`、`dispatchEvent`、`focus(`）
 //! - 每个候选选择器都包在 `try/catch` 内，避免平台改版引发语法错直接炸掉整段脚本
 //!
-//! 诚实边界：纯逻辑可测，尚未在真实 Chrome/Edge + 线上阅卷平台上验证。
+//! 2026-12-26：Edge 实测七天回评页与 5.0 评阅记录。仅做页面识别，未写入评分。
 
 use crate::core::adapters::{
     max_score_from_onkeydown, snapshot_of, stable_image_key, PaperSnapshot, ScoreUnit,
-    QITIAN5_SELECTORS, QITIAN_REVIEW_SELECTORS, QITIAN_SELECTORS,
+    PlatformAdapter, Qitian5Adapter, QITIAN5_SELECTORS, QITIAN_REVIEW_SELECTORS, QITIAN_SELECTORS,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -53,6 +53,7 @@ pub fn selectors_of(adapter_id: &str) -> Option<ProbeSelectors> {
 pub fn build_probe_script(selectors: &ProbeSelectors) -> String {
     let sel_json = serde_json::json!({
         "image": selectors.image,
+        "badge": (selectors.image == [QITIAN5_SELECTORS.answer_canvas]).then_some(QITIAN5_SELECTORS.question_id_badge),
         "scoreInput": selectors.score_input,
         "submit": selectors.submit,
         "maxAttr": selectors.max_score_attr.unwrap_or(""),
@@ -73,9 +74,9 @@ pub fn build_probe_script(selectors: &ProbeSelectors) -> String {
     const st = getComputedStyle(el);
     return st.display !== 'none' && st.visibility !== 'hidden';
   }};
-  const images = q(S.image)
-    .filter(visible)
-    .map((el) => ({{ src: el.currentSrc || el.src || el.getAttribute('href') || '' }}));
+  const images = q(S.image).filter(visible);
+  const badge = S.badge && images.some(el => el.tagName === 'CANVAS' && el.width && el.height)
+    ? q([S.badge]).find(visible)?.textContent?.trim() : undefined;
   const units = q(S.scoreInput)
     .filter((el) => el.type !== 'hidden' && visible(el))
     .map((el) => ({{
@@ -84,7 +85,8 @@ pub fn build_probe_script(selectors: &ProbeSelectors) -> String {
     }}));
   return JSON.stringify({{
     url: location.href,
-    images,
+    images: images.map((el) => ({{ src: el.currentSrc || el.src || el.getAttribute('href') || '' }})),
+    canvasBadge: badge,
     units,
     hasSubmit: q(S.submit).length > 0,
   }});
@@ -115,6 +117,8 @@ pub struct ProbeResult {
     pub url: String,
     #[serde(default)]
     pub images: Vec<ProbeImageRaw>,
+    #[serde(default)]
+    pub canvas_badge: Option<String>,
     #[serde(default)]
     pub units: Vec<ProbeUnitRaw>,
     #[serde(default)]
@@ -175,7 +179,20 @@ pub fn parse_probe_result(
         .iter()
         .map(|img| stable_image_key(&img.src))
         .collect();
-    let paper = snapshot_of(&image_keys);
+    // 5.0 评阅记录用 Canvas，没有图片 URL。沿用 Qitian5Adapter 的试题 ID，
+    // 仅用于识别当前记录，提交前的截图比对仍由提交守卫执行。
+    let paper = snapshot_of(&image_keys).or_else(|| {
+        let url = Url::parse(&page_url).ok()?;
+        if data.images.is_empty() || !Qitian5Adapter.matches(&url) {
+            return None;
+        }
+        let badge = data.canvas_badge.as_deref()?.trim();
+        let (label, id) = badge.split_once([':', '：'])?;
+        if label.trim() != "试题ID" || id.trim().is_empty() {
+            return None;
+        }
+        snapshot_of(&[Some(format!("qitian5:{badge}"))])
+    });
 
     let units: Vec<ScoreUnit> = data
         .units
@@ -192,7 +209,7 @@ pub fn parse_probe_result(
         .collect();
 
     let has_submit = data.has_submit;
-    let detected = paper.is_some() && !units.is_empty() && (has_submit || !require_submit);
+    let detected = problems.is_empty() && paper.is_some() && !units.is_empty() && (has_submit || !require_submit);
 
     if paper.is_none() {
         problems.push("页面上没有可见的答题图（未加载完、已换卷，或不是批改页）".to_string());
@@ -267,6 +284,34 @@ mod tests {
     }
 
     #[test]
+    fn qitian5_canvas_requires_marking_route_visible_paper_and_id() {
+        let script = build_probe_script(&selectors_of("qitian5").unwrap());
+        assert!(script.contains(QITIAN5_SELECTORS.question_id_badge));
+        let mut raw = serde_json::json!({
+            "url": "https://yj5.7net.cc/#/marking",
+            "images": [{"src": ""}], "canvasBadge": "试题ID: 1234",
+            "units": [{"id":"inputScoreRef_1"}], "hasSubmit": true
+        });
+        let parse = |r: &serde_json::Value| parse_probe_result(&r.to_string(), Some("yj5.7net.cc"), true);
+        let first = parse(&raw);
+        assert!(first.detected);
+        raw["canvasBadge"] = "试题ID：5678".into();
+        assert_ne!(first.paper.unwrap().identity, parse(&raw).paper.unwrap().identity);
+        for (key, value) in [
+            ("images", serde_json::json!([])),
+            ("canvasBadge", "试题ID: ".into()),
+            ("canvasBadge", "状态：已完成".into()),
+            ("canvasBadge", serde_json::Value::Null),
+            ("url", "https://yj5.7net.cc/#/home".into()),
+            ("url", "https://www.7net.cc/#/marking".into()),
+        ] {
+            let mut missing = raw.clone();
+            missing[key] = value;
+            assert!(!parse(&missing).detected);
+        }
+    }
+
+    #[test]
     fn parse_probe_rejects_missing_features_redirect_and_bad_json() {
         let no_img = parse_probe_result(&payload("https://yj.7net.cc/Review", vec![], vec![("tbs1", "")], true), None, true);
         assert!(!no_img.detected);
@@ -288,6 +333,7 @@ mod tests {
         assert!(!review_no_img.detected);
 
         let redirect = parse_probe_result(&payload("https://www.7net.cc/login", vec![SIGNED_A], vec![("tbs1", "")], true), Some("yj.7net.cc"), true);
+        assert!(!redirect.detected);
         assert!(redirect.problems.join("|").contains("跳转"));
 
         let bad = parse_probe_result("not json", None, true);
