@@ -8,7 +8,7 @@ pub mod pages;
 
 use crate::model::*;
 use crate::ui::GradingApp;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Global};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -60,12 +60,37 @@ thread_local! {
 
 /// 把设置里的深浅与风格写进窗口（窗口再把它们同步到 Theme）。
 pub fn sync_theme(ui: &AppWin, app: &GradingApp) {
-    ui.set_theme_dark(app.db.settings.general.theme == Theme::Dark);
+    let general = &app.db.settings.general;
+    let mode = if general.follow_system_theme { 2 } else { i32::from(general.theme == Theme::Dark) };
+    generated::SettingsPage::get(ui).set_color_mode(mode);
+    ui.set_theme_dark(effective_dark(general, system_app_dark()));
     ui.set_theme_style(match app.db.settings.general.style_key() {
         "azure" => 1,
         "violet" => 2,
         _ => 0,
     });
+    ui.invoke_sync_theme();
+}
+
+fn effective_dark(general: &GeneralSettings, system_dark: Option<bool>) -> bool {
+    let manual = general.theme == Theme::Dark;
+    if general.follow_system_theme { system_dark.unwrap_or(manual) } else { manual }
+}
+
+#[cfg(any(windows, test))]
+fn apply_color_mode(ui: &AppWin, general: &GeneralSettings, system_dark: Option<bool>) {
+    let dark = effective_dark(general, system_dark);
+    if ui.get_theme_dark() != dark {
+        ui.set_theme_dark(dark);
+        ui.invoke_sync_theme();
+    }
+}
+
+fn system_app_dark() -> Option<bool> {
+    #[cfg(windows)]
+    { windows_dark("AppsUseLightTheme") }
+    #[cfg(not(windows))]
+    { None }
 }
 
 fn log_text(app: &GradingApp) -> String {
@@ -85,11 +110,16 @@ fn log_text(app: &GradingApp) -> String {
 
 #[cfg(windows)]
 fn taskbar_icon_resource() -> u16 {
-    // 对齐 Koa 的 SystemUsesLightTheme 读取策略：
-    // 0 = 深色任务栏 -> 资源 3 (taskbar-dark.ico，奶白猫)
-    // 非 0 = 浅色任务栏 -> 资源 4 (taskbar-light.ico，深色猫)
-    // 读取失败 -> 资源 1 (通用描边版 icon.ico)
-    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
+    match windows_dark("SystemUsesLightTheme") {
+        Some(true) => 3,
+        Some(false) => 4,
+        None => 1,
+    }
+}
+
+#[cfg(windows)]
+fn windows_dark(name: &str) -> Option<bool> {
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
     const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
     #[link(name = "advapi32")]
     extern "system" {
@@ -106,7 +136,7 @@ fn taskbar_icon_resource() -> u16 {
     let sub_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
         .encode_utf16()
         .collect();
-    let value_name: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
+    let value_name: Vec<u16> = name.encode_utf16().chain([0]).collect();
     let mut light: u32 = 1;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
     let status = unsafe {
@@ -120,13 +150,7 @@ fn taskbar_icon_resource() -> u16 {
             &mut size,
         )
     };
-    if status != 0 {
-        1
-    } else if light == 0 {
-        3
-    } else {
-        4
-    }
+    (status == 0).then_some(light == 0)
 }
 
 #[cfg(windows)]
@@ -251,19 +275,6 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
         }
     });
 
-    ui.on_theme_changed({
-        let weak = ui.as_weak();
-        let state = state.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let style = ui.get_theme_style().clamp(0, 2) as usize;
-            let mut app = state.borrow_mut();
-            app.db.settings.general.theme = if ui.get_theme_dark() { Theme::Dark } else { Theme::Light };
-            app.db.settings.general.theme_style = STYLE_KEYS[style].to_string();
-            app.persist();
-        }
-    });
-
     // 定时器：取回各页面的异步结果、刷新日志与状态栏、让提示条自动消失。
     let timer = slint::Timer::default();
     {
@@ -301,12 +312,16 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
         let timer = slint::Timer::default();
         let weak = ui.as_weak();
         timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || {
-            let next = taskbar_icon_resource();
-            if next == current_taskbar_res {
-                return;
-            }
             let Some(ui) = weak.upgrade() else { return };
-            if apply_taskbar_icon(&ui, next) {
+            {
+                let app = state.borrow();
+                let general = &app.db.settings.general;
+                if general.follow_system_theme {
+                    apply_color_mode(&ui, general, system_app_dark());
+                }
+            }
+            let next = taskbar_icon_resource();
+            if next != current_taskbar_res && apply_taskbar_icon(&ui, next) {
                 current_taskbar_res = next;
             }
         });
@@ -315,8 +330,6 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
-
-const STYLE_KEYS: [&str; 3] = ["indigo", "azure", "violet"];
 
 /// 页面索引：与 `.slint` 里的标签顺序一致。
 struct Page;
@@ -328,5 +341,54 @@ impl Page {
     }
     fn index_of(key: &str) -> Option<i32> {
         Self::KEYS.iter().position(|k| *k == key).map(|i| i as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appearance_follows_windows_without_overwriting_manual_choices() {
+        pages::single::test_support::install();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let (mut db, _) = crate::services::store::load_db(&dir);
+        let legacy = serde_json::json!({"theme":"dark","themeStyle":"violet","exportDir":"","pollIntervalMs":1000});
+        db.settings.general = serde_json::from_value(legacy).unwrap();
+        assert!(!db.settings.general.follow_system_theme);
+        crate::services::store::save_db(&db, &dir).unwrap();
+        let app = GradingApp::new_with(eframe::egui::Context::default(), dir.clone(), crate::services::store::StoreSource::Explicit);
+        let ui = AppWin::new().unwrap();
+        sync_theme(&ui, &app);
+        let state = Rc::new(RefCell::new(app));
+        pages::settings::bind(&ui, &state);
+        let settings = generated::SettingsPage::get(&ui);
+        let theme = generated::Theme::get(&ui);
+        assert_eq!(settings.get_color_mode(), 1);
+        assert!(theme.get_dark());
+        assert_eq!(theme.get_style(), 2);
+
+        settings.invoke_appearance_changed(2, 2);
+        assert_eq!(settings.get_color_mode(), 2);
+        assert_eq!(theme.get_dark(), system_app_dark().unwrap_or(true));
+        for (system, expected) in [(Some(false), false), (Some(true), true), (Some(false), false), (None, true)] {
+            apply_color_mode(&ui, &state.borrow().db.settings.general, system);
+            assert_eq!(theme.get_dark(), expected);
+            assert_eq!(settings.get_color_mode(), 2);
+            assert_eq!(theme.get_style(), 2);
+        }
+        settings.invoke_appearance_changed(1, 2);
+        let (saved, _) = crate::services::store::load_db(&dir);
+        assert!(saved.settings.general.follow_system_theme);
+        assert_eq!(saved.settings.general.theme_style, "azure");
+        assert_eq!(saved.settings.general.theme, Theme::Dark);
+        for mode in [0, 1] {
+            settings.invoke_appearance_changed(2, mode);
+            apply_color_mode(&ui, &state.borrow().db.settings.general, Some(mode == 0));
+            assert_eq!(theme.get_dark(), mode == 1);
+            assert_eq!(settings.get_color_mode(), mode);
+            assert!(!state.borrow().db.settings.general.follow_system_theme);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

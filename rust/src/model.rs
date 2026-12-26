@@ -802,6 +802,9 @@ impl GradingMode {
 #[serde(rename_all = "camelCase")]
 pub struct GeneralSettings {
     pub theme: Theme,
+    /// 跟随系统时保留上次的手选值，系统外观不可用时回退到该值。
+    #[serde(default)]
+    pub follow_system_theme: bool,
     /// 界面风格：indigo（靛墨）/ azure（黛蓝）/ violet（绛紫）。旧配置没有这一项时取默认值。
     #[serde(default = "default_theme_style")]
     pub theme_style: String,
@@ -828,6 +831,7 @@ impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Light,
+            follow_system_theme: false,
             theme_style: default_theme_style(),
             export_dir: String::new(),
             poll_interval_ms: 400,

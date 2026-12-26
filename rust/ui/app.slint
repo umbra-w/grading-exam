@@ -85,9 +85,6 @@ export component AppWin inherits Window {
     callback navigate(int);
     callback toggle-log();
     callback clear-log();
-    // 深浅或风格改变后通知 Rust 保存
-    callback theme-changed();
-
 
     public function sync-theme() {
         Theme.dark = root.theme-dark;
@@ -145,7 +142,7 @@ export component AppWin inherits Window {
                             width: 34px;
                             height: 34px;
                             y: (parent.height - self.height) / 2;
-                            source: Theme.style == 1 ? @image-url("icons/logo-azure.png") : Theme.style == 2 ? @image-url("icons/logo-violet.png") : @image-url("icons/logo-indigo.png");
+                            source: Theme.dark ? @image-url("icons/starcat-dark.svg") : @image-url("icons/starcat-light.svg");
                         }
                         Text {
                             text: "StarPaper";

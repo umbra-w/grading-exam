@@ -5,8 +5,9 @@ import { Card, Btn, Input, Select, Check, Field, Heading, Note, Section, Rule } 
 // 设置页的状态与回调。Rust 侧通过 SettingsPage::get(&window) 读写。
 export global SettingsPage {
     in property <string> usage-text;
-    // 外观改动后通知 Rust 保存（深浅与风格直接写在 Theme 全局里）。
-    callback appearance-changed();
+    // 选项和当前显示的深浅分开，系统切换不改写偏好。
+    in-out property <int> color-mode;
+    callback appearance-changed(int, int);
     callback open-data-dir();
     // ── 设置页（全部由 Rust 预先格式化；这里只做双向绑定与回调）
     in-out property <int> s-provider;
@@ -61,7 +62,7 @@ export component SettingsView inherits Rectangle {
                                 horizontal-stretch: 0;
                                 options: ["靛墨", "黛蓝", "绛紫"];
                                 current: Theme.style;
-                                selected(v) => { Theme.style = v; SettingsPage.appearance-changed(); }
+                                selected(v) => { SettingsPage.appearance-changed(v, SettingsPage.color-mode); }
                             }
                         }
                         HorizontalLayout {
@@ -69,11 +70,11 @@ export component SettingsView inherits Rectangle {
                             horizontal-stretch: 0;
                             Text { text: "深浅"; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 0; }
                             Select {
-                                width: 112px;
+                                width: 130px;
                                 horizontal-stretch: 0;
-                                options: ["浅色", "深色"];
-                                current: Theme.dark ? 1 : 0;
-                                selected(v) => { Theme.dark = v == 1; SettingsPage.appearance-changed(); }
+                                options: ["浅色", "深色", "跟随系统"];
+                                current <=> SettingsPage.color-mode;
+                                selected(v) => { SettingsPage.appearance-changed(Theme.style, v); }
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }

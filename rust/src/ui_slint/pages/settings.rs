@@ -84,12 +84,16 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
     page(ui).on_appearance_changed({
         let weak = ui.as_weak();
         let state = state.clone();
-        move || {
+        move |style, mode| {
             let Some(ui) = weak.upgrade() else { return };
-            let theme = generated::Theme::get(&ui);
             let mut app = state.borrow_mut();
-            app.db.settings.general.theme = if theme.get_dark() { Theme::Dark } else { Theme::Light };
-            app.db.settings.general.theme_style = STYLE_KEYS[theme.get_style().clamp(0, 2) as usize].to_string();
+            let general = &mut app.db.settings.general;
+            general.follow_system_theme = mode == 2;
+            if !general.follow_system_theme {
+                general.theme = if mode == 1 { Theme::Dark } else { Theme::Light };
+            }
+            general.theme_style = STYLE_KEYS[style.clamp(0, 2) as usize].to_string();
+            super::super::sync_theme(&ui, &app);
             app.persist();
         }
     });
