@@ -21,6 +21,15 @@
 - 本地 HTTP 服务和无头 Edge 覆盖重复提交拦截、确认期间分数改变、写盘失败、同主机不同端口的跨源 iframe（`rust/tests/browser_flow.rs:105`、`:275`、`:346`）。
 - 在仓库根执行 `npm.cmd run typecheck`，退出码 0。执行 `npm.cmd test`，55 个测试文件、1,223 项通过。仅修复仓库改名后本机失效的 1,554 个依赖目录链接，未升级 Electron 依赖。
 
+### 2026-12-26 · 窗口拉伸与元素拾取
+
+三张卡片等宽，高 82 px。拾取按钮固定在右上角，坐标与选择器各占一行。超长选择器仅在显示时省略，拾取数据保持完整（`rust/ui/pages/browser.slint:286`、`:321`、`:337`）。
+
+- 截图框选弹窗按可用宽高缩小，保留取消按钮（`rust/ui/pages/browser.slint:773`）。阅卷任务在内容区小于 940 px 时收窄表格列，保留右侧操作（`rust/ui/pages/exam.slint:240`、`:259`、`:322`）。
+- 单题试评给满分框保留至少 72 px，长文件名省略显示，无法评分提示独占一行（`rust/ui/pages/single.slint:168`、`:293`、`:318`、`:465`）。复核标题过长时保留操作按钮，评分点换行后仍可整行点击（`rust/ui/pages/review.slint:41`、`:88`、`:136`）。
+- 在 `rust/` 运行 `cargo test --offline --no-fail-fast`，784 项库测试和 13 项集成测试通过，0 失败、0 忽略。8 页轮换 1040 × 700、1920 × 700、1040 × 1080、1280 × 860 像素，并带数据往返测试 1148 px 临界宽度。模拟点击拾取、移除截图、展开复核、评分点第二行、取消框选和新建任务（`rust/src/ui_slint/pages/browser.rs:1009`、`rust/src/ui_slint/pages/sheet.rs:999`、`:1046`、`:1070`、`:1075`、`:1083`、`:1097`、`:1159`）。
+- `cargo build --offline --release --bin starpaper` 构建成功。Windows 96 DPI 下以独立数据目录启动浏览器阅卷页，对同一窗口连续调整大小 26 次，逐次读回客户区尺寸，窗口均有响应，退出码 0。独立评审零 P0/P1。
+
 ### 2026-12-26 · 窗口、任务栏和文件图标
 
 Windows 标题栏和 EXE 采用 A 版金色折角星猫的通用描边图。悬浮窗和侧栏跟随应用深浅色，任务栏单独读取 Windows 任务栏模式（`rust/ui/app.slint:62`、`:104`、`:145`、`rust/src/ui_slint/mod.rs:112`、`:164`）。Electron 打包前同步 Rust 发布图标，避免旧生成器覆盖星猫（`scripts/make_icon.ps1:7`）。
@@ -41,7 +50,7 @@ Windows 主界面左上角改用 A 版金色折角星猫。侧栏按深浅切换
 
 ### 2026-12-26 · 阅卷任务默认展示
 
-Windows 桌面版移除地区试卷按钮和内置试题。无任务时只提示新建，学科留空（`rust/ui/pages/exam.slint:305`、`:405`、`rust/src/ui/panels/exam.rs:85`）。旧版生成的指定样卷仅在创建与更新时间相同、无答卷且无成绩时从任务列表隐藏，磁盘档案保留。直接修改档案但未更新时间的空样卷仍会隐藏（`rust/src/ui/panels/exam.rs:28`、`:42`）。
+Windows 桌面版移除地区试卷按钮和内置试题。无任务时只提示新建，学科留空（`rust/ui/pages/exam.slint:309`、`:406`、`rust/src/ui/panels/exam.rs:85`）。旧版生成的指定样卷仅在创建与更新时间相同、无答卷且无成绩时从任务列表隐藏，磁盘档案保留。直接修改档案但未更新时间的空样卷仍会隐藏（`rust/src/ui/panels/exam.rs:28`、`:42`）。
 
 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，782 项库测试和 13 项集成测试通过，0 失败、0 忽略。已验证空白页、用户任务保留、新建不自动写盘和重复打开保留草稿（`rust/src/ui/panels/exam.rs:899`、`rust/src/ui_slint/pages/sheet.rs:1012`）。独立复查零 P0/P1。
 
@@ -53,7 +62,7 @@ Windows 桌面版移除地区试卷按钮和内置试题。无任务时只提示
 
 七天 5.0 以 Canvas 显示答卷。原先缺少图片地址时探测失败，改用可见画布和试题 ID 后，回看页识别到 1 个画布、1 个分数框和提交按钮。返回任务完成页后，探测结果为无可评答卷。输入框命中检查与按钮状态查询只读取页面（`rust/src/core/dom_probe.rs:78`、`:189`、`rust/src/services/browser.rs:710`、`:750`）。
 
-两个界面的浏览器阅卷页均保留「仅限本人账号 · 首次请用试运行模式」，移除笼统的未验证提示（`rust/ui/pages/browser.slint:383`、`rust/src/ui/panels/browser.rs:1439`）。
+两个界面的浏览器阅卷页均保留「仅限本人账号 · 首次请用试运行模式」，移除笼统的未验证提示（`rust/ui/pages/browser.slint:391`、`rust/src/ui/panels/browser.rs:1439`）。
 
 - 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，782 项库测试、13 项集成测试通过，0 失败、0 忽略。收紧试题 ID 前缀检查后，执行 `cargo test --offline --lib core::dom_probe::tests`，4 项通过，包含任务完成状态反例（`rust/src/core/dom_probe.rs:287`）。独立复查零 P0/P1。
 - `cargo build --offline --release --bin starpaper` 退出码 0。更新后的 `rust/target/release/starpaper.exe` 为 27,363,840 字节，独立数据目录下启动正常，关闭后退出码 0。

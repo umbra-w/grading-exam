@@ -37,6 +37,31 @@ export global ReviewPage {
     callback review-act(string, string);
 }
 
+// 评分点可能是一整段话，整行可点击，保留完整内容供复核。
+component ReviewPoint inherits Rectangle {
+    in property <string> label;
+    callback pressed();
+    background: hit.has-hover ? Theme.hover : Theme.surface;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.stroke-strong;
+    VerticalLayout {
+        padding: 7px;
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            font-size: 13px;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+}
+
 export component ReviewCard inherits Card {
     in property <ReviewItem> item;
     in property <bool> expanded: false;
@@ -61,6 +86,7 @@ export component ReviewCard inherits Card {
             alignment: start;
             Text {
                 text: root.item.title;
+                overflow: elide;
                 color: Theme.text;
                 font-size: 14px;
                 font-weight: 600;
@@ -80,6 +106,7 @@ export component ReviewCard inherits Card {
         }
         if root.item.subject != "" : Text {
             text: root.item.subject;
+            overflow: elide;
             color: Theme.muted;
             font-size: 12px;
             vertical-alignment: center;
@@ -106,17 +133,13 @@ export component ReviewCard inherits Card {
                 spacing: 8px;
                 Rectangle { height: 1px; background: Theme.stroke; }
                 Text { text: ReviewPage.hit-title; color: Theme.text; font-size: 12.5px; font-weight: 600; }
-                for pt in ReviewPage.hit-points : Btn {
+                for pt in ReviewPage.hit-points : ReviewPoint {
                     label: "✓ " + pt;
-                    horizontal-stretch: 0;
-                    height: 28px;
                     pressed => { root.toggle-point(pt, false); }
                 }
                 Text { text: ReviewPage.missed-title; color: Theme.text; font-size: 12.5px; font-weight: 600; }
-                for pt in ReviewPage.missed-points : Btn {
+                for pt in ReviewPage.missed-points : ReviewPoint {
                     label: "✗ " + pt;
-                    horizontal-stretch: 0;
-                    height: 28px;
                     pressed => { root.toggle-point(pt, true); }
                 }
                 HorizontalLayout {

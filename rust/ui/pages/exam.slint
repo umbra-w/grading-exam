@@ -237,6 +237,7 @@ component Banner inherits Rectangle {
 }
 
 export component ExamView inherits Rectangle {
+    private property <bool> narrow: root.width < 940px;
     regrade := PopupWindow {
         x: (root.width - 340px)/2; y: root.height/3;
         width: 340px;
@@ -255,8 +256,7 @@ export component ExamView inherits Rectangle {
     ScrollView {
         width: parent.width;
         height: parent.height;
-        // 窗口比默认窄时内容区不小于 940px，改为横向滚动，避免表格最右一列被裁掉。
-        content-width: max(self.visible-width, 940px);
+        content-width: self.visible-width;
         VerticalLayout {
             padding: 28px;
             padding-top: 8px;
@@ -319,14 +319,14 @@ export component ExamView inherits Rectangle {
                             height: 26px;
                             spacing: 8px;
                             Th { text: "任务 / 试卷"; }
-                            Rectangle { width: 48px; }
-                            Th { text: "学科"; width: 64px; }
-                            Th { text: "评分单元"; width: 64px; }
-                            Th { text: "满分"; width: 52px; }
-                            Th { text: "答卷"; width: 48px; }
-                            Th { text: "已评"; width: 48px; }
-                            Th { text: "待评题次"; width: 72px; }
-                            Th { text: "更新时间"; width: 96px; }
+                            Rectangle { width: root.narrow ? 40px : 48px; }
+                            Th { text: "学科"; width: root.narrow ? 56px : 64px; }
+                            Th { text: "评分单元"; width: root.narrow ? 56px : 64px; }
+                            Th { text: "满分"; width: root.narrow ? 36px : 52px; }
+                            Th { text: "答卷"; width: root.narrow ? 40px : 48px; }
+                            Th { text: "已评"; width: root.narrow ? 40px : 48px; }
+                            Th { text: "待评题次"; width: root.narrow ? 56px : 72px; }
+                            Th { text: "更新时间"; width: root.narrow ? 86px : 96px; }
                             Th { text: "操作"; width: 150px; }
                         }
                         Rule {}
@@ -337,20 +337,20 @@ export component ExamView inherits Rectangle {
                                 spacing: 8px;
                                 Td { text: row.title; font-weight: row.open ? 600 : 400; }
                                 FixedCell {
-                                    col-width: 48px;
+                                    col-width: root.narrow ? 40px : 48px;
                                     if row.open : TonePill { kind: "blue"; text: "当前"; }
                                 }
-                                Td { text: row.subject; width: 64px; }
-                                Td { text: row.question-count; width: 64px; }
-                                Td { text: row.full-score; width: 52px; }
-                                Td { text: row.sheet-count; width: 48px; }
-                                Td { text: row.graded-count; width: 48px; }
+                                Td { text: row.subject; width: root.narrow ? 56px : 64px; }
+                                Td { text: row.question-count; width: root.narrow ? 56px : 64px; }
+                                Td { text: row.full-score; width: root.narrow ? 36px : 52px; }
+                                Td { text: row.sheet-count; width: root.narrow ? 40px : 48px; }
+                                Td { text: row.graded-count; width: root.narrow ? 40px : 48px; }
                                 FixedCell {
-                                    col-width: 72px;
+                                    col-width: root.narrow ? 56px : 72px;
                                     if row.pending != "" : TonePill { kind: "amber"; text: row.pending; }
                                     if row.pending == "" : Caption { text: "—"; }
                                 }
-                                Td { text: row.updated; width: 96px; color: Theme.muted; font-size: 12px; }
+                                Td { text: row.updated; width: root.narrow ? 86px : 96px; color: Theme.muted; font-size: 12px; }
                                 FixedCell {
                                     col-width: 150px;
                                     if ExamPage.del-arm != row.id : Btn {
@@ -409,13 +409,13 @@ export component ExamView inherits Rectangle {
                     HorizontalLayout {
                         height: 26px;
                         spacing: 8px;
-                        Th { text: "id"; width: 70px; }
-                        Th { text: "显示题号"; width: 80px; }
-                        Th { text: "题型"; width: 56px; }
-                        Th { text: "满分"; width: 56px; }
-                        Th { text: "标准答案"; width: 130px; }
-                        Th { text: "等价答案（;）"; width: 130px; }
-                        Th { text: "部分分"; width: 60px; }
+                        Th { text: "id"; width: root.narrow ? 50px : 70px; }
+                        Th { text: "显示题号"; width: root.narrow ? 60px : 80px; }
+                        Th { text: "题型"; width: root.narrow ? 44px : 56px; }
+                        Th { text: "满分"; width: root.narrow ? 44px : 56px; }
+                        Th { text: "标准答案"; width: root.narrow ? 96px : 130px; }
+                        Th { text: "等价答案（;）"; width: root.narrow ? 96px : 130px; }
+                        Th { text: "部分分"; width: root.narrow ? 42px : 60px; }
                         Th { text: "评分要点（;）"; }
                         Th { text: "操作"; width: 118px; }
                     }
@@ -425,13 +425,13 @@ export component ExamView inherits Rectangle {
                         HorizontalLayout {
                             height: 34px;
                             spacing: 8px;
-                            Td { text: q.id; width: 70px; }
-                            Td { text: q.label; width: 80px; }
-                            Td { text: q.kind; width: 56px; }
-                            Td { text: q.full-score; width: 56px; }
-                            Td { text: q.reference; width: 130px; }
-                            Td { text: q.acceptable; width: 130px; }
-                            Td { text: q.partial; width: 60px; }
+                            Td { text: q.id; width: root.narrow ? 50px : 70px; }
+                            Td { text: q.label; width: root.narrow ? 60px : 80px; }
+                            Td { text: q.kind; width: root.narrow ? 44px : 56px; }
+                            Td { text: q.full-score; width: root.narrow ? 44px : 56px; }
+                            Td { text: q.reference; width: root.narrow ? 96px : 130px; }
+                            Td { text: q.acceptable; width: root.narrow ? 96px : 130px; }
+                            Td { text: q.partial; width: root.narrow ? 42px : 60px; }
                             Td { text: q.points; }
                             FixedCell {
                                 col-width: 118px;
@@ -549,11 +549,11 @@ export component ExamView inherits Rectangle {
                         HorizontalLayout {
                             height: 26px;
                             spacing: 8px;
-                            Th { text: "姓名"; width: 110px; }
-                            Th { text: "考号"; width: 110px; }
-                            Th { text: "已填作答"; width: 90px; }
-                            Th { text: "来源"; width: 90px; }
-                            Th { text: "导入时间"; width: 110px; }
+                            Th { text: "姓名"; width: root.narrow ? 96px : 110px; }
+                            Th { text: "考号"; width: root.narrow ? 96px : 110px; }
+                            Th { text: "已填作答"; width: root.narrow ? 78px : 90px; }
+                            Th { text: "来源"; width: root.narrow ? 78px : 90px; }
+                            Th { text: "导入时间"; width: root.narrow ? 96px : 110px; }
                             Th { text: "评分状态"; width: 96px; }
                             Th { text: "操作"; width: 130px; }
                         }
@@ -563,11 +563,11 @@ export component ExamView inherits Rectangle {
                             HorizontalLayout {
                                 height: 34px;
                                 spacing: 8px;
-                                Td { text: s.name; width: 110px; }
-                                Td { text: s.exam-no; width: 110px; }
-                                Td { text: s.filled; width: 90px; }
-                                Td { text: s.source; width: 90px; }
-                                Td { text: s.imported; width: 110px; color: Theme.muted; font-size: 12px; }
+                                Td { text: s.name; width: root.narrow ? 96px : 110px; }
+                                Td { text: s.exam-no; width: root.narrow ? 96px : 110px; }
+                                Td { text: s.filled; width: root.narrow ? 78px : 90px; }
+                                Td { text: s.source; width: root.narrow ? 78px : 90px; }
+                                Td { text: s.imported; width: root.narrow ? 96px : 110px; color: Theme.muted; font-size: 12px; }
                                 FixedCell { col-width: 96px; TonePill { kind: s.status-kind; text: s.status; } }
                                 FixedCell {
                                     col-width: 130px;
@@ -690,9 +690,9 @@ export component ExamView inherits Rectangle {
                             height: 26px;
                             spacing: 8px;
                             Th { text: "名次"; width: 48px; }
-                            Th { text: "姓名"; width: 110px; }
-                            Th { text: "考号"; width: 110px; }
-                            Th { text: "总分"; width: 150px; }
+                            Th { text: "姓名"; width: root.narrow ? 90px : 110px; }
+                            Th { text: "考号"; width: root.narrow ? 90px : 110px; }
+                            Th { text: "总分"; width: root.narrow ? 104px : 150px; }
                             Th { text: "待评"; width: 64px; }
                             Th { text: "需复核"; width: 64px; }
                             Th { text: "状态"; width: 80px; }
@@ -705,9 +705,9 @@ export component ExamView inherits Rectangle {
                                 height: 34px;
                                 spacing: 8px;
                                 Td { text: r.rank; width: 48px; }
-                                Td { text: r.name; width: 110px; }
-                                Td { text: r.exam-no; width: 110px; }
-                                Td { text: r.total; width: 150px; }
+                                Td { text: r.name; width: root.narrow ? 90px : 110px; }
+                                Td { text: r.exam-no; width: root.narrow ? 90px : 110px; }
+                                Td { text: r.total; width: root.narrow ? 104px : 150px; }
                                 FixedCell {
                                     col-width: 64px;
                                     if r.pending != "" : TonePill { kind: "amber"; text: r.pending; }

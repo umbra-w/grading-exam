@@ -165,6 +165,7 @@ export component SingleView inherits Rectangle {
                                 }
                                 Field {
                                     label: "满分";
+                                    min-width: 72px;
                                     Input { text <=> SinglePage.full-score-text; placeholder: "10"; mono: true; }
                                 }
                                 Field {
@@ -288,14 +289,20 @@ export component SingleView inherits Rectangle {
                             for shot[i] in SinglePage.shots : HorizontalLayout {
                                 height: 24px;
                                 spacing: 8px;
-                                Pill { text: shot.name; }
+                                Text {
+                                    text: shot.name;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
                                 Text {
                                     text: shot.size;
+                                    horizontal-stretch: 0;
                                     color: Theme.muted;
                                     font-size: 12px;
                                     vertical-alignment: center;
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                                 Btn {
                                     label: "移除";
                                     height: 22px;
@@ -308,8 +315,7 @@ export component SingleView inherits Rectangle {
 
                 // ───────────────────────── 右列：③ 评分与结果
                 VerticalLayout {
-                    min-width: 396px;
-                    max-width: 396px;
+                    width: min(396px, root.width * 0.4);
                     spacing: 14px;
                     alignment: start;
                     Card {
@@ -454,12 +460,15 @@ export component SingleView inherits Rectangle {
                                         fg: SinglePage.grade-review ? SinglePage.tone-fg("warn") : SinglePage.tone-fg("");
                                         bg: SinglePage.grade-review ? SinglePage.tone-bg("warn") : SinglePage.tone-bg("");
                                     }
-                                    if SinglePage.grade-ungradable : Pill {
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                if SinglePage.grade-ungradable : HorizontalLayout {
+                                    alignment: start;
+                                    Pill {
                                         text: "无法评分（不是 0 分）";
                                         fg: SinglePage.tone-fg("danger");
                                         bg: SinglePage.tone-bg("danger");
                                     }
-                                    Rectangle { horizontal-stretch: 1; }
                                 }
                                 Text {
                                     text: SinglePage.grade-meta;

@@ -995,24 +995,108 @@ mod interaction {
                 .unwrap();
             }
         };
+        // 同一窗口反复拉伸。右侧 16px 处应保持页面底色，越界的卡片或文字会占用该留白。
+        let resize = |width: u32, height: u32| {
+            ui.window().set_size(slint::PhysicalSize::new(width, height));
+            let pic = ui.window().take_snapshot().unwrap();
+            assert_eq!((pic.width(), pic.height()), (width, height));
+            for row in pic.as_slice().chunks_exact(width as usize).skip(62) {
+                assert_eq!(row[row.len() - 16], pic.as_slice()[0], "页面 {}，{width} × {height}", ui.get_page());
+            }
+        };
         for p in super::super::ALL.iter().rev() {
             ui.set_page(p.index);
             (p.enter)(&ui, &mut state.borrow_mut());
             (p.tick)(&ui, &mut state.borrow_mut());
+            resize(1040, 700);
+            resize(1920, 700);
+            resize(1040, 1080);
+            resize(1280, 860);
             render(&format!("page{}", p.index));
         }
+
+        // 最小窗口下检查长文件名、评分点和浮层，按钮必须在窗口内可点。
+        let click = |x, y| {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        ui.window().set_size(slint::PhysicalSize::new(1040, 700));
+        ui.set_theme_dark(true);
+        ui.set_page(4);
+        let single = generated::SinglePage::get(&ui);
+        single.set_full_score_text("100.5".into());
+        single.set_hint("".into());
+        single.set_grade_visible(true);
+        single.set_grade_score("0.0".into());
+        single.set_grade_ungradable(true);
+        single.set_shots(slint::ModelRc::new(slint::VecModel::from(vec![generated::SingleImageRow {
+            name: "用来测试上传答案截图时是否会挤出评分栏的长文件名.png".into(),
+            size: "1369 KB".into(),
+        }])));
+        // 保持最小宽度，增高窗口以显示答案截图列表。
+        resize(1920, 1080);
+        resize(1040, 950);
+        let removed = Rc::new(std::cell::Cell::new(None));
+        let result = removed.clone();
+        single.on_remove_shot(move |idx| result.set(Some(idx)));
+        render("narrow-single");
+        click(620., 886.);
+        assert_eq!(removed.get(), Some(0));
+        ui.window().set_size(slint::PhysicalSize::new(1040, 700));
+        ui.set_page(5);
+        let review = generated::ReviewPage::get(&ui);
+        review.set_review_items(slint::ModelRc::new(slint::VecModel::from(vec![generated::ReviewItem {
+            id: "r1".into(),
+            title: "测试复核记录".repeat(16).into(),
+            status: "待复核".into(),
+            score_text: "4 / 10".into(),
+            ..Default::default()
+        }])));
+        let draft = generated::ReviewDraft::get(&ui);
+        review.on_review_toggle({
+            let weak = ui.as_weak();
+            move |id| generated::ReviewDraft::get(&weak.unwrap()).set_open_id(id)
+        });
+        review.set_hit_title("已命中评分点".into());
+        let point = "答案需要完整写出公式和推理过程。".repeat(6);
+        review.set_hit_points(slint::ModelRc::new(slint::VecModel::from(vec![point.clone().into()])));
+        let toggled = Rc::new(RefCell::new(None));
+        let result = toggled.clone();
+        review.on_review_toggle_point(move |label, hit| *result.borrow_mut() = Some((label.to_string(), hit)));
+        render("narrow-review");
+        click(970., 138.);
+        assert_eq!(draft.get_open_id(), "r1");
+        resize(1600, 900);
+        resize(1040, 700);
+        render("narrow-points");
+        click(300., 266.); // 点击换行后的第二行，回调仍应收到完整评分点。
+        assert_eq!(toggled.take(), Some((point, false)));
         ui.set_page(3);
+        let browser = generated::BrowserPage::get(&ui);
+        browser.set_pick_on_shot(true);
+        browser.set_has_page_shot(true);
+        browser.set_shot_target_name("题目区域".into());
+        render("shot-popup");
+        click(980., 652.);
+        assert!(!browser.get_pick_on_shot());
+        browser.set_has_page_shot(false);
+        ui.set_theme_dark(false);
         ui.set_compact(true);
         ui.window().set_size(slint::PhysicalSize::new(524, 102));
         render("compact");
         ui.set_compact(false);
-        ui.window().set_size(slint::PhysicalSize::new(1280, 860));
+        ui.window().set_size(slint::PhysicalSize::new(1040, 700));
         ui.set_page(2);
         let exam = generated::ExamPage::get(&ui);
         assert!(!exam.get_has_open());
         assert!(state.borrow().db.exams.is_empty());
-        exam.invoke_new_exam();
+        render("narrow-tasks");
+        click(952., 106.);
         assert!(exam.get_has_open());
+        ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         assert!(exam.get_e_subject().is_empty());
         assert!(state.borrow().db.exams.is_empty());
         let id = {
@@ -1071,6 +1155,12 @@ mod interaction {
         assert_eq!(results[0].total, 7.);
         assert_eq!(results[1].details[0].pending, Some(true));
         ui.set_notice("".into());
+        // 侧栏 208px + 表格宽度切换点 940px，来回跨过临界宽度。
+        for width in [1149, 1148, 1147, 1040, 1148, 1920, 1040] {
+            resize(width, 700);
+        }
+        render("narrow-exam");
+        ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         ui.set_page(0);
         let p = page(&ui);
         let mut data = std::io::Cursor::new(vec![]);
@@ -1114,6 +1204,9 @@ mod interaction {
         p.invoke_action("prev".into());
         assert_eq!(state.borrow().sheet.grade_result.as_ref().unwrap().total_score, 3.5);
         ui.set_theme_dark(true);
+        resize(1040, 700);
+        resize(1920, 1080);
+        resize(1280, 860);
         render("marked");
         p.invoke_action("unlock".into());
         assert!(!p.get_locked());

@@ -282,56 +282,64 @@ component ModeCard inherits Rectangle {
     }
 }
 
-// 拾取格：名称、已拾取徽章、坐标行、选择器行和这一格自己的拾取按钮。
+// 三格平分行宽，标题和按钮不随下方定位信息的长度移动。
 component PickSlotView inherits Rectangle {
     in property <PickSlot> info;
     callback pick();
-    height: 102px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    height: 82px;
     border-radius: 10px;
     border-width: 1px;
-    border-color: root.info.picked ? Theme.success : root.info.pending ? Theme.accent : Theme.stroke;
-    background: root.info.picked ? Theme.success-soft : root.info.pending ? Theme.accent-soft : Theme.surface-2;
+    border-color: root.info.pending ? Theme.accent : root.info.picked ? Theme.success : Theme.stroke;
+    background: root.info.pending ? Theme.accent-soft : root.info.picked ? Theme.success-soft : Theme.surface-2;
     VerticalLayout {
-        padding: 10px;
-        spacing: 4px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 2px;
         HorizontalLayout {
-            height: 20px;
-            spacing: 8px;
+            height: 28px;
+            spacing: 6px;
             Text {
                 text: root.info.name;
                 color: Theme.text;
-                font-size: 12.5px;
+                font-size: 13px;
                 font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
+                horizontal-stretch: 0;
             }
-            Rectangle { horizontal-stretch: 1; }
-            if root.info.picked : VerticalLayout {
+            if root.info.picked && !root.info.pending : VerticalLayout {
                 alignment: center;
                 Pill { text: "已拾取"; fg: Theme.success; bg: Theme.success-soft; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Btn {
+                label: root.info.button;
+                width: 76px;
+                height: 28px;
+                active: BrowserPage.can-pick;
+                pressed => { root.pick(); }
             }
         }
         Text {
             text: root.info.detail;
-            color: root.info.in-iframe ? Theme.warning : root.info.picked ? Theme.success : Theme.muted;
+            color: root.info.in-iframe ? Theme.warning : Theme.muted;
             font-size: 12px;
+            vertical-alignment: center;
             overflow: elide;
         }
-        if root.info.selector != "" : Text {
+        Text {
+            height: 16px;
             text: root.info.selector;
-            color: Theme.faint;
+            color: Theme.muted;
             font-family: "Cascadia Mono";
             font-size: 11px;
-            wrap: word-wrap;
+            vertical-alignment: center;
             overflow: elide;
-            max-height: 28px;
-        }
-        Rectangle { vertical-stretch: 1; }
-        Btn {
-            label: root.info.button;
-            height: 28px;
-            active: BrowserPage.can-pick;
-            pressed => { root.pick(); }
         }
     }
 }
@@ -762,8 +770,8 @@ export component BrowserView inherits Rectangle {
         background: #88000000;
         TouchArea { }
         Rectangle {
-            width: 820px;
-            height: 700px;
+            width: min(820px, parent.width - 32px);
+            height: min(700px, parent.height - 32px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 12px;

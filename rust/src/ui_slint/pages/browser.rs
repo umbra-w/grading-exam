@@ -975,3 +975,75 @@ fn notice_awaiting_confirm(ui: &AppWin, app: &GradingApp) {
         notice(ui, "有一份分数已填好并回读一致，等你确认是否提交：请回到「浏览器阅卷」页", false);
     }
 }
+
+#[test]
+fn pick_card_buttons_stay_aligned() {
+    use super::single::test_support as hs;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use std::{cell::Cell, rc::Rc};
+
+    hs::install();
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let app = GradingApp::new_with(eframe::egui::Context::default(), dir.clone(), crate::services::store::StoreSource::Explicit);
+    let state = Rc::new(RefCell::new(app));
+    let ui = AppWin::new().unwrap();
+    bind(&ui, &state);
+    ui.set_page(PAGE_INDEX);
+    ui.set_theme_style(2);
+    ui.show().unwrap();
+    let clicked = Rc::new(Cell::new(None));
+    let result = clicked.clone();
+    page(&ui).on_pick_clicked(move |idx| result.set(Some(idx)));
+    let kind = PickKind::QuestionRegion;
+    state.borrow_mut().browser.snapshot.picks.insert(
+        kind,
+        PickResult {
+            kind,
+            top_x: 476.,
+            top_y: 450.,
+            tag: Some("img".into()),
+            selector: Some("img.papimg".into()),
+            ..Default::default()
+        },
+    );
+    for (width, height, open, name) in [
+        (1280, 860, false, "picks"),
+        (1040, 700, true, "picks-min"),
+        (1920, 700, true, "picks-wide"),
+        (1040, 1080, true, "picks-narrow"),
+        (1280, 860, true, "picks-restored"),
+    ] {
+        let mut app = state.borrow_mut();
+        app.browser.open = open;
+        if open {
+            app.browser.snapshot.picks.get_mut(&kind).unwrap().selector = Some("div.long-selector > ".repeat(30));
+            app.browser.snapshot.pending_pick = Some(PickKind::ScoreInput);
+        }
+        ui.set_theme_dark(!open);
+        ui.window().set_size(slint::PhysicalSize::new(width, height));
+        enter(&ui, &mut app);
+        drop(app);
+        let pic = ui.window().take_snapshot().unwrap();
+        if let Some(folder) = std::env::var_os("STARPAPER_TEST_SHOTS") {
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = std::path::PathBuf::from(folder).join(format!("{name}.png"));
+            image::save_buffer(path, pic.as_bytes(), pic.width(), pic.height(), image::ColorType::Rgba8).unwrap();
+        }
+        // 卡片行左右边距分别为 246、38，含两个 10px 列间距。点击各列右侧的同一位置。
+        let step = (width as f32 - 246. - 38. + 10.) / 3.;
+        for index in 0..3 {
+            let right = 246. + step * (index + 1) as f32 - 10.;
+            // 两侧内缘都应可点，按钮与卡片右边框之间须留白。
+            for offset in [84., 16., 6.] {
+                let position = slint::LogicalPosition::new(right - offset, 309.);
+                let button = PointerEventButton::Left;
+                ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+                ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+                assert_eq!(clicked.take(), (open && offset > 12.).then_some(index));
+            }
+        }
+    }
+    drop(ui);
+    drop(state);
+    let _ = std::fs::remove_dir_all(dir);
+}
