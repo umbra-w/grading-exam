@@ -3030,3 +3030,52 @@ mod tests {
         assert_eq!(groups[2].section, "未分组");
     }
 }
+
+/// 补评时只替换待评明细，保留同一张卷上已完成的评分和教师修正。
+pub fn fill_pending(
+    sheet: &AnswerSheet,
+    exam: &ExamDefinition,
+    existing: &StudentResult,
+    grades: &HashMap<String, GradeResult>,
+) -> StudentResult {
+    let graded =
+        grade_exam_sheet(sheet, exam, &GradeSheetOptions { ai_grades: Some(grades), existing: Some(existing), now: None }).result;
+    let mut details = existing.details.clone();
+    for item in &mut details {
+        if item.pending == Some(true) {
+            if let Some(new) =
+                graded.details.iter().find(|d| d.question_id == item.question_id && d.pending != Some(true) && d.local == Some(false))
+            {
+                *item = new.clone();
+            }
+        }
+    }
+    finalize_result(
+        exam,
+        ResultBase {
+            submission_id: existing.submission_id.clone(),
+            exam_no: existing.exam_no.clone(),
+            name: existing.name.clone(),
+            graded_at: graded.graded_at,
+        },
+        details,
+    )
+}
+
+#[test]
+fn supplement_does_not_erase_previous_ai_scores() {
+    let mut exam = ExamDefinition::default();
+    for id in ["A", "B", "C"] {
+        exam.questions.push(ExamQuestion { question_id: id.into(), kind: QuestionType::Short, full_score: 5., ..Default::default() });
+    }
+    let sheet = AnswerSheet::default();
+    let grade = GradeResult { score: 4., confidence: 0.9, ..Default::default() };
+    let first = grade_exam_sheet(
+        &sheet,
+        &exam,
+        &GradeSheetOptions { ai_grades: Some(&HashMap::from([("A".to_owned(), grade.clone())])), existing: None, now: None },
+    );
+    let result = fill_pending(&sheet, &exam, &first.result, &HashMap::from([("B".to_owned(), grade)]));
+    assert_eq!(result.total, 8.);
+    assert_eq!(result.details[2].pending, Some(true));
+}

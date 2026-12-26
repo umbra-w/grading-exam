@@ -79,7 +79,7 @@ fn signature(app: &GradingApp) -> u64 {
         }
     }
     ps.images.len().hash(&mut h);
-    for (name, url) in &ps.images {
+    for (name, url, _) in &ps.images {
         name.hash(&mut h);
         url.len().hash(&mut h);
     }
@@ -202,7 +202,7 @@ fn refresh(ui: &AppWin, app: &GradingApp) {
     let imgs: Vec<generated::PaperImageRow> = ps
         .images
         .iter()
-        .map(|(name, url)| generated::PaperImageRow {
+        .map(|(name, url, _)| generated::PaperImageRow {
             name: name.clone().into(),
             size: format!("{} KB", url.len() / 1024).into(),
         })
@@ -559,7 +559,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                 let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 match crate::ui::panels::single::read_image_as_data_url(&file) {
                     Ok(url) => {
-                        app.paper.images.push((name, url));
+                        app.paper.images.push((name, url,uuid::Uuid::new_v4().to_string()));
                         added += 1;
                     }
                     Err(e) => {

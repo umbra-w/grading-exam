@@ -1,5 +1,28 @@
 # StarPaper 开发计划与进度
 
+## 2026-12-26 · Windows 桌面版
+
+默认启动 Slint。用 `cargo run --offline --release --manifest-path rust/Cargo.toml` 从仓库根目录运行，旧 egui 界面仍可用 `--egui` 打开（`rust/src/main.rs:10`）。下方 12 月 22 日的记录保留当时的状态。
+
+| 工作 | 本轮结果 | 实现位置 |
+|---|---|---|
+| 答题卡 | 图片与 PDF、题区模板、逐份批改、人工改分、批注 PNG | `rust/src/services/sheets.rs:11`、`rust/src/services/sheets.rs:97`、`rust/src/ui_slint/pages/sheet.rs:447` |
+| 整卷 | 空白卷拦截、题号对齐、同名分卷、重跑更新原记录 | `rust/src/ui/panels/paper.rs:126`、`:190`、`:343` |
+| 阅卷任务 | 永州生物预置、待评主观题补评、判分后自动保存 | `rust/src/ui_slint/pages/exam.rs:417`、`:1073`、`:1085` |
+| 浏览器 | 悬浮填分、截图质量检查、坐标回读、提交前记账 | `rust/src/ui_slint/mod.rs:200`、`rust/src/ui/panels/browser.rs:658`、`:1183`、`rust/src/services/browser.rs:820` |
+| 界面 | 工作区分组、六枚导航图标、答题卡导入引导 | `rust/ui/app.slint:173`、`rust/ui/pages/sheet.slint:394` |
+
+[Gradescope 的待评导航和快捷键](https://guides.gradescope.com/hc/en-us/articles/37290703633677-Submission-navigation-and-keyboard-shortcuts)适合连续批改，桌面版采用「下一份待评」和回车保存人工分数（`rust/ui/pages/sheet.slint:247`、`:494`）。[ZipGrade 的逐题分析](https://support.zipgrade.com/hc/en-us/articles/201168729-How-do-I-get-started-with-ZipGrade)便于查找难题。选中题区可查看本题平均分与计入份数，待评项不计入平均分（`rust/src/ui_slint/pages/sheet.rs:354`）。
+
+**本地验收 DONE**　2026-12-26，Windows。独立复查确认已报问题全部解决，零 P0/P1。
+
+- 在 `rust/` 执行 `cargo build --offline --release`，退出码 0，产物 `rust/target/release/starpaper.exe` 为 27,366,400 字节。用独立的 `STARPAPER_DATA_DIR` 启动，主窗口响应正常，关闭后退出码 0。
+- 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，781 项库测试、13 项集成测试通过，0 失败、0 忽略。双页 PDF、八个页面渲染、悬浮窗口布局、预置任务重开、人工分保留及模拟 AI 补评见 `rust/src/services/sheets.rs:208` 和 `rust/src/ui_slint/pages/sheet.rs:971`。
+- 本地 HTTP 服务和无头 Edge 覆盖重复提交拦截、确认期间分数改变、写盘失败、同主机不同端口的跨源 iframe（`rust/tests/browser_flow.rs:105`、`:275`、`:346`）。
+- 在仓库根执行 `npm.cmd run typecheck`，退出码 0。执行 `npm.cmd test`，55 个测试文件、1,223 项通过。仅修复仓库改名后本机失效的 1,554 个依赖目录链接，未升级 Electron 依赖。
+
+**外部验收 BLOCKED**　真实平台试运行还需本人授权的登录会话。实际模型评分质量还需可用的 AI 服务、真实答卷和教师标注。跨站独立进程 iframe 与纯 Canvas 页面没有实测。
+
 > 2026-12-22 · Rust + egui 重构任务。旧 Electron 版（`src/`、`package.json`、`tests/`）保留作行为参照，本轮未改动。
 
 ## 本轮任务：Rust + egui/eframe 重构

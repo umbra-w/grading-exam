@@ -39,6 +39,11 @@ percent-encoding = "2"
 regex = "1"
 directories = "6"
 
+ab_glyph = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Pdf", "Storage_Streams", "Win32_System_WinRT"] }
+
 [build-dependencies]
 slint-build = "1.19"
 

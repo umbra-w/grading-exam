@@ -23,6 +23,7 @@ pub struct SheetImage {
     pub texture: egui::TextureHandle,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct SheetRegionUi {
     pub id: String,
     pub question_no: String,
@@ -36,6 +37,10 @@ pub struct SheetRegionUi {
 }
 
 pub struct SheetState {
+    pub pages: Vec<crate::services::sheets::Scan>,
+    pub current: usize,
+    pub importing: Option<mpsc::Receiver<Result<Vec<crate::services::sheets::Scan>, String>>>,
+    pub batch: bool,
     pub image: Option<SheetImage>,
     pub regions: Vec<SheetRegionUi>,
     pub selected: Option<usize>,
@@ -43,7 +48,7 @@ pub struct SheetState {
     pub drag_cur: Option<egui::Pos2>,
     pub grade_result: Option<SheetGradeResult>,
     pub objective_partial: Vec<(String, QuestionGradeResult)>,
-    pub ai_rx: Option<mpsc::Receiver<Vec<QuestionGradeResult>>>,
+    pub ai_rx: Option<mpsc::Receiver<(Vec<QuestionGradeResult>, TokenUsage)>>,
     pub ai_busy: bool,
     pub msg: Option<(bool, String)>,
     /// 是否处于框选模式（对应原版 ✏️ 框选题区 / ✓ 完成框选）
@@ -54,6 +59,10 @@ pub struct SheetState {
 impl Default for SheetState {
     fn default() -> Self {
         Self {
+            pages: vec![],
+            current: 0,
+            importing: None,
+            batch: false,
             image: None,
             regions: Vec::new(),
             selected: None,
@@ -120,6 +129,14 @@ fn assemble(app: &mut GradingApp, subjective: &[(String, QuestionGradeResult)]) 
     let Some(img) = &app.sheet.image else { return };
     let mut questions: Vec<QuestionGradeResult> = Vec::new();
     for r in &app.sheet.regions {
+        if let Some(q) = app.sheet.grade_result.as_ref().and_then(|g| {
+            g.questions.iter().find(|q| {
+                q.manual && q.question_no == r.question_no && q.rect == r.rect && q.kind == r.kind && q.full_score == r.full_score
+            })
+        }) {
+            questions.push(q.clone());
+            continue;
+        }
         if is_subjective(r) {
             if let Some((_, q)) = subjective.iter().find(|(id, _)| id == &r.id) {
                 questions.push(q.clone());
@@ -169,7 +186,18 @@ pub(crate) fn start_grade(app: &mut GradingApp) {
         .sheet
         .regions
         .iter()
-        .filter(|r| is_subjective(r))
+        .filter(|r| {
+            is_subjective(r)
+                && !app.sheet.grade_result.as_ref().is_some_and(|g| {
+                    g.questions.iter().any(|q| {
+                        q.manual
+                            && q.question_no == r.question_no
+                            && q.rect == r.rect
+                            && q.kind == r.kind
+                            && q.full_score == r.full_score
+                    })
+                })
+        })
         .filter_map(|r| {
             let cr = core_region(r);
             let pr = core_sheet::to_pixel_rect(cr.rect, img.width as f64, img.height as f64);
@@ -188,11 +216,11 @@ pub(crate) fn start_grade(app: &mut GradingApp) {
     let (tx, rx) = mpsc::channel();
     app.sheet.ai_rx = Some(rx);
     app.sheet.ai_busy = true;
-    app.sheet.grade_result = None;
     app.sheet.msg = Some((true, format!("客观题已本地判分，{} 道主观题等待 AI 评分…", subjective_regions.len())));
     let ctx = app.ctx.clone();
     app.rt.spawn(async move {
         let mut out: Vec<QuestionGradeResult> = Vec::new();
+        let mut usage = TokenUsage::default();
         for (_id, region, cropped, w, h) in subjective_regions {
             let rgba_img = match image::RgbaImage::from_raw(w as u32, h as u32, cropped) {
                 Some(i) => i,
@@ -224,25 +252,28 @@ pub(crate) fn start_grade(app: &mut GradingApp) {
                 subject: None,
             };
             let g = ai::grade_question(&cfg, &q, "", &images).await;
-            let qr = match g.grade {
+            usage.add(&g.usage);
+            let qr = match g.grade.filter(|g| g.ungradable != Some(true)) {
                 Some(gr) => core_sheet::grade_subjective_region(&region, Some(gr.score), Some(&gr.comment), Some(gr.confidence)),
                 None => core_sheet::failed_subjective_region(&region),
             };
             out.push(qr);
         }
-        let _ = tx.send(out);
+        let _ = tx.send((out, usage));
         ctx.request_repaint();
     });
 }
 
 pub fn poll(app: &mut GradingApp) {
-    let mut got: Option<Vec<QuestionGradeResult>> = None;
+    let mut got = None;
     if let Some(rx) = &app.sheet.ai_rx {
         if let Ok(v) = rx.try_recv() {
             got = Some(v);
         }
     }
-    if let Some(v) = got {
+    if let Some((v, usage)) = got {
+        app.db.usage_totals.add(&usage);
+        app.persist();
         app.sheet.ai_rx = None;
         app.sheet.ai_busy = false;
         let mut subj: Vec<(String, QuestionGradeResult)> = Vec::new();
@@ -270,7 +301,13 @@ pub(crate) fn export_sheet_markdown(app: &mut GradingApp) {
     let stem = std::path::Path::new(&res.file_name).file_stem().and_then(|s| s.to_str()).unwrap_or("答题卡");
     let path = dir.join(format!("批改_{}_{}.md", crate::core::exam::safe_file_name(stem), chrono::Local::now().format("%Y%m%d-%H%M%S")));
     let mut md = String::new();
-    md.push_str(&format!("# 答题卡批改报告\n\n- 文件：{}\n- 批改时间：{}\n- 总分：{:.1} / {:.1}\n\n", res.file_name, res.graded_at, res.total_score, res.max_score));
+    if res.questions.iter().any(crate::services::sheets::pending) {
+        md.push_str("> 存在未评题，合计仅含已评分部分。\n\n");
+    }
+    md.push_str(&format!(
+        "# 答题卡批改报告\n\n- 文件：{}\n- 批改时间：{}\n- 总分：{} / {}\n\n",
+        res.file_name, res.graded_at, res.total_score, res.max_score
+    ));
     md.push_str("| 题号 | 题型 | 得分 | 满分 | 状态 | 学生作答 | 评语 |\n|---|---|---|---|---|---|---|\n");
     for q in &res.questions {
         let kind = match q.kind {
@@ -280,13 +317,14 @@ pub(crate) fn export_sheet_markdown(app: &mut GradingApp) {
         let status = match q.status {
             GradeStatus::Full => "满分",
             GradeStatus::Partial => "部分得分",
-            GradeStatus::Zero => "零分/未评",
+            GradeStatus::Zero if crate::services::sheets::pending(q) => "未评",
+            GradeStatus::Zero => "零分",
         };
         md.push_str(&format!(
-            "| {} | {} | {:.1} | {:.1} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
             q.question_no,
             kind,
-            q.awarded_score,
+            if crate::services::sheets::pending(q) { "—".into() } else { q.awarded_score.to_string() },
             q.full_score,
             status,
             q.student_answer.replace('|', "\\|"),
@@ -322,11 +360,15 @@ pub(crate) fn load_image(app: &mut GradingApp, path: &std::path::Path) {
             return;
         }
     };
+    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    show_image(app, name, img);
+}
+
+pub(crate) fn show_image(app: &mut GradingApp, name: String, img: image::RgbaImage) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let rgba = img.into_raw();
     let color = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
     let texture = app.ctx.load_texture(format!("sheet-{}", now_ms()), color, egui::TextureOptions::LINEAR);
-    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     app.sheet.image = Some(SheetImage { name: name.clone(), width: w, height: h, rgba, texture });
     app.sheet.grade_result = None;
     app.sheet.objective_partial.clear();

@@ -71,6 +71,7 @@ pub enum GuardStep {
     ProbeFill,
     /// 已发出失焦回读
     Readback,
+    SubmitReadback,
     /// 已发出提交按钮状态查询
     ProbeSubmit,
     /// 已发出提交点击
@@ -274,6 +275,7 @@ pub(crate) fn stop_auto(app: &mut GradingApp, reason: &str) {
     app.browser.wait_next_deadline = None;
     app.browser.confirm_steady = None;
     app.browser.pending_fill = None;
+    app.browser.guard_settled = None;
     app.browser.awaiting_fill = false;
     app.browser.awaiting_submit = false;
     if let Some(st) = app.browser.orchestrator.take() {
@@ -314,6 +316,7 @@ pub fn content_token(b64: &str) -> String {
 /// 提交结果不明：停机，写盘，重启后仍保持停机，直到人工确认后放行。绝不自动重试。
 fn enter_unknown_halt(app: &mut GradingApp, reason: &str) {
     stop_auto(app, reason);
+    app.browser.guard = TransactionalSubmitGuard::restore(app.db.submit_wal.clone(), true);
     app.browser.guard_halted_text = reason.to_string();
     app.browser.last_error = Some(format!("提交结果不明：{reason}。已停机，不会重试；请到平台确认这份是否已经提交，再决定是否放行。"));
     app.db.guard_halted = true;
@@ -521,7 +524,7 @@ fn handle_next_sample(app: &mut GradingApp, b64: &str) {
 }
 
 /// 手动填分：先截图给当前卷上锁，再走与自动流程相同的预检、填分、失焦回读。
-pub(crate) fn start_manual_fill(app: &mut GradingApp) -> Result<(), String> {
+pub fn start_manual_fill(app: &mut GradingApp) -> Result<(), String> {
     let b = &mut app.browser;
     if !b.open {
         return Err("浏览器尚未打开".into());
@@ -529,9 +532,15 @@ pub(crate) fn start_manual_fill(app: &mut GradingApp) -> Result<(), String> {
     if b.loop_active || b.ai_busy || b.stage != Stage::Idle || b.awaiting_fill {
         return Err("有正在进行的操作，请等它结束后再试".into());
     }
+    if b.guard.is_halted() {
+        return Err("提交状态待确认，已暂停填分".into());
+    }
     let text = b.score_input_text.trim().to_string();
     if text.is_empty() {
         return Err("请先在「手动填分」里填写要填入的分数".into());
+    }
+    if !text.parse::<f64>().is_ok_and(|score| score.is_finite() && score >= 0. && score <= b.question.full_score) {
+        return Err(format!("分数必须在 0 到 {} 之间", b.question.full_score));
     }
     if b.snapshot.picks.get(&PickKind::ScoreInput).is_none() {
         return Err("尚未拾取分数输入框".into());
@@ -646,6 +655,22 @@ fn start_ai_for_shot(app: &mut GradingApp) {
         return;
     };
     let cfg = app.db.settings.ai.clone();
+    use crate::core::quality;
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(&b64).unwrap_or_default();
+    let size = quality::parse_png_size(&bytes);
+    let logical = app.browser.snapshot.picks.get(&PickKind::QuestionRegion).map(|p| p.width).filter(|w| *w > 1.);
+    let report = quality::classify_image_quality(&quality::QualityInput {
+        width: size.as_ref().map(|s| s.width as f64),
+        height: size.as_ref().map(|s| s.height as f64),
+        device_pixel_ratio: size.as_ref().zip(logical).map_or(1., |(s, w)| s.width as f64 / w),
+        encoded_bytes: Some(bytes.len() as f64),
+    });
+    if report.must_review {
+        let g = quality::ungradable_result(&report, &app.browser.guard_token, app.browser.question.full_score, ai::prompt_set_hash());
+        apply_grade(app, AICallResult { grade: Some(g), ..Default::default() });
+        return;
+    }
     let cfg_label = format!("{} / {}", cfg.model, cfg.base_url);
     let question = app.browser.question.clone();
     let (tx, rx) = mpsc::channel();
@@ -655,7 +680,13 @@ fn start_ai_for_shot(app: &mut GradingApp) {
     let ctx = app.ctx.clone();
     app.rt.spawn(async move {
         let images = vec![ImagePart { data: b64, mime: "image/png".into() }];
-        let r = ai::grade_question(&cfg, &question, "", &images).await;
+        let mut r = ai::grade_question(&cfg, &question, "", &images).await;
+        if report.should_review {
+            if let Some(g) = r.grade.as_mut() {
+                g.review_requested = true;
+                g.warnings.extend(report.reasons);
+            }
+        }
         let _ = tx.send(r);
         ctx.request_repaint();
     });
@@ -914,7 +945,15 @@ pub fn poll(app: &mut GradingApp) {
                             app.toast(false, msg);
                             continue;
                         }
-                        schedule(app, Deferred::QueryButton);
+                        app.browser.guard_settled = None;
+                        let Some(pick) = app.browser.snapshot.picks.get(&PickKind::ScoreInput) else {
+                            stop_auto(app, "提交前找不到分数框");
+                            continue;
+                        };
+                        app.browser.guard_step = GuardStep::SubmitReadback;
+                        if let Some(h) = &app.browser.handle {
+                            h.send(BrowserCommand::BlurReadback { selector: pick.selector.clone(), x: pick.top_x, y: pick.top_y });
+                        }
                     }
                     ShotPurpose::NextSample => handle_next_sample(app, &b64),
                 }
@@ -1020,7 +1059,8 @@ pub fn poll(app: &mut GradingApp) {
                 schedule(app, Deferred::Fill);
             }
             BrowserEvent::Readback { value, .. } => {
-                if app.browser.guard_step != GuardStep::Readback {
+                let submitting = app.browser.guard_step == GuardStep::SubmitReadback;
+                if !submitting && app.browser.guard_step != GuardStep::Readback {
                     continue;
                 }
                 app.browser.guard_step = GuardStep::None;
@@ -1039,6 +1079,10 @@ pub fn poll(app: &mut GradingApp) {
                 }
                 app.browser.guard_settled = value.clone();
                 app.log(LogLevel::Ok, format!("失焦后回读一致：期望 {expected}，实际 {}", value.unwrap_or_default()));
+                if submitting {
+                    schedule(app, Deferred::QueryButton);
+                    continue;
+                }
                 let manual = app.browser.pending_fill.as_ref().map(|p| p.manual).unwrap_or(false);
                 if manual {
                     app.browser.pending_fill = None;
@@ -1142,7 +1186,16 @@ pub fn poll(app: &mut GradingApp) {
                         app.db.submit_wal.push(t);
                     }
                 }
-                app.persist();
+                if let Err(e) = crate::services::store::save_db(&app.db, &app.data_dir) {
+                    app.db.submit_wal.retain(|token| token != &app.browser.guard_token);
+                    app.browser.guard = crate::core::submit_guard::TransactionalSubmitGuard::restore(app.db.submit_wal.clone(), false);
+                    app.browser.guard_settled = None;
+                    let msg = format!("账本写入失败，已阻止提交：{e}");
+                    stop_auto(app, &msg);
+                    app.browser.last_error = Some(msg.clone());
+                    app.log(LogLevel::Error, msg);
+                    continue;
+                }
                 app.log(LogLevel::Ok, "提交闸门放行：回读一致、按钮可用、卷面未变；已先写入账本落盘，即将点击提交");
                 schedule(app, Deferred::ClickSubmit);
             }

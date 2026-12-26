@@ -62,6 +62,14 @@ export global SheetPage {
     in-out property <string> e-rubric;
 
     callback import-image();
+    callback action(string);
+    in property <int> current;
+    in property <int> page-count;
+    in property <bool> batch;
+    in property <bool> importing;
+    in property <bool> locked;
+    in property <string> progress;
+    in-out property <string> score;
     callback toggle-draw();
     callback grade();
     callback export-md();
@@ -196,6 +204,26 @@ component RegionRow inherits Rectangle {
 }
 
 export component SheetView inherits Rectangle {
+    property <string> mode;
+    confirm := PopupWindow {
+        x: (root.width - 360px)/2;
+        y: root.height / 3;
+        width: 360px;
+        Rectangle {
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px; border-color: Theme.stroke-strong;
+            VerticalLayout {
+                padding: 20px; spacing: 16px;
+                Heading { text: root.mode=="reset" ? "清空本批答卷？" : "清除本批成绩并编辑模板？"; }
+                Note { text: "本批的评分与人工改分将被清除。已导出的文件和题区模板会保留。"; }
+                HorizontalLayout { alignment: end; spacing: 10px;
+                    Btn { label: "取消"; pressed => { confirm.close(); } }
+                    Btn { label: "确认清除"; danger: true; pressed => { SheetPage.action(root.mode); confirm.close(); } }
+                }
+            }
+        }
+    }
     VerticalLayout {
         padding-left: 28px;
         padding-right: 28px;
@@ -204,7 +232,7 @@ export component SheetView inherits Rectangle {
         spacing: 12px;
 
         // ───────────────────────── 顶部操作条
-        Card {
+        if SheetPage.has-image : Card {
             vertical-stretch: 0;
             HorizontalLayout {
                 padding-left: 16px;
@@ -212,26 +240,31 @@ export component SheetView inherits Rectangle {
                 padding-top: 10px;
                 padding-bottom: 10px;
                 spacing: 8px;
-                Btn { label: "导入答卷（图片）"; active: !SheetPage.busy; pressed => { SheetPage.import-image(); } }
-                Text {
-                    text: SheetPage.file-text;
-                    color: Theme.muted;
-                    font-size: 12.5px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    max-width: 360px;
-                    horizontal-stretch: 0;
-                }
+                Btn { label: SheetPage.importing ? "导入中…" : SheetPage.has-image ? "追加答卷" : "导入答卷"; primary: !SheetPage.has-image; active: !SheetPage.busy; pressed => { SheetPage.import-image(); } }
+                if SheetPage.has-image : Btn { label: "上一份"; active: !SheetPage.busy && SheetPage.current>0; pressed => { SheetPage.action("prev"); } }
+                if SheetPage.has-image : Heading { text: (SheetPage.current+1) + " / " + SheetPage.page-count; horizontal-stretch: 0; }
+                if SheetPage.has-image : Btn { label: "下一份"; active: !SheetPage.busy && SheetPage.current+1<SheetPage.page-count; pressed => { SheetPage.action("next"); } }
+                if SheetPage.page-count>1 : Btn { label: "下一份待评"; active: !SheetPage.busy; pressed => { SheetPage.action("pending"); } }
                 Rectangle { horizontal-stretch: 1; }
-                Btn { label: SheetPage.draw-label; active: !SheetPage.busy; pressed => { SheetPage.toggle-draw(); } }
-                Btn {
-                    label: SheetPage.busy ? "批改中…" : "批改当前试卷";
+                if SheetPage.has-image && !SheetPage.locked : Btn { label: SheetPage.draw-label; active: !SheetPage.busy; pressed => { SheetPage.toggle-draw(); } }
+                if SheetPage.has-image : Btn {
+                    label: SheetPage.busy ? "处理中…" : SheetPage.has-result ? "重新批改" : "批改本份";
                     primary: true;
-                    active: !SheetPage.busy && SheetPage.has-image && SheetPage.regions.length > 0;
+                    active: !SheetPage.busy && SheetPage.regions.length > 0;
                     pressed => { SheetPage.grade(); }
                 }
-                Btn { label: "导出批改报告（Markdown）"; active: SheetPage.has-result; pressed => { SheetPage.export-md(); } }
+                if SheetPage.page-count>1 : Btn { label: SheetPage.batch ? "本份后停止" : "批改未批卷"; active: SheetPage.batch || (!SheetPage.busy && SheetPage.regions.length > 0); pressed => { SheetPage.action(SheetPage.batch ? "stop" : "batch"); } }
+
             }
+        }
+
+        if SheetPage.has-image : HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+            Caption { text: SheetPage.file-text; horizontal-stretch: 1; }
+            if SheetPage.has-result : Btn { label: "导出报告"; active: !SheetPage.busy; pressed => { SheetPage.export-md(); } }
+            if SheetPage.has-result : Btn { label: "导出批注图"; active: !SheetPage.busy && !SheetPage.total-warn; pressed => { SheetPage.action("ink"); } }
+            Btn { label: "清空本批"; active: !SheetPage.busy; pressed => { root.mode = "reset"; confirm.show(); } }
         }
 
         // ───────────────────────── 状态提示条：只在有结果或错误时出现
@@ -267,23 +300,27 @@ export component SheetView inherits Rectangle {
                 horizontal-stretch: 1;
                 clip: true;
                 border-radius: 10px;
-                background: Theme.dark ? #0f1013 : #333842;
+                background: !SheetPage.has-image ? Theme.surface : Theme.dark ? #10121b : #dee4f0;
+                border-width: 1px; border-color: Theme.stroke;
+                property <length> dx;
+                property <length> dy;
+                changed img-w => { self.dx=0px; self.dy=0px; }
                 // 图片显示区：留 12px 边距，再乘以缩放倍数。
                 property <length> img-w: Math.max(0px, Math.min(self.width - 24px, (self.height - 24px) * SheetPage.img-aspect)) * SheetPage.zoom;
                 property <length> img-h: self.img-w / SheetPage.img-aspect;
 
                 if SheetPage.has-image : Rectangle {
-                    x: (canvas.width - canvas.img-w) / 2 - 3px;
-                    y: (canvas.height - canvas.img-h) / 2 - 3px;
+                    x: (canvas.width - canvas.img-w) / 2 + canvas.dx - 3px;
+                    y: (canvas.height - canvas.img-h) / 2 + canvas.dy - 3px;
                     width: canvas.img-w + 6px;
                     height: canvas.img-h + 6px;
                     border-radius: 4px;
-                    background: #59000000;
+                    background: #00000018;
                 }
                 img := Image {
                     visible: SheetPage.has-image;
-                    x: (canvas.width - canvas.img-w) / 2;
-                    y: (canvas.height - canvas.img-h) / 2;
+                    x: (canvas.width - canvas.img-w) / 2 + canvas.dx;
+                    y: (canvas.height - canvas.img-h) / 2 + canvas.dy;
                     width: canvas.img-w;
                     height: canvas.img-h;
                     source: SheetPage.photo;
@@ -308,13 +345,13 @@ export component SheetView inherits Rectangle {
                         y: 0px;
                         width: tag-text.preferred-width + 8px;
                         height: tag-text.preferred-height + 3px;
-                        background: #b0000000;
+                        background: r.is-objective ? #136e51 : #304fb0;
                         tag-text := Text {
                             x: 4px;
                             y: 1px;
                             text: r.label;
                             // 画布恒为深色，标签文字用固定亮色保证可读。
-                            color: r.is-objective ? #4ade80 : #a5b4fc;
+                            color: #ffffff;
                             font-size: 11px;
                             font-family: "Cascadia Mono";
                         }
@@ -340,7 +377,7 @@ export component SheetView inherits Rectangle {
                 }
 
                 // 框选拖拽的预览框
-                if canvas-hit.pressed && SheetPage.draw-mode && SheetPage.drag-on-empty : Rectangle {
+                if canvas-hit.pressed && SheetPage.draw-mode && !SheetPage.locked && SheetPage.drag-on-empty : Rectangle {
                     x: Math.min(canvas-hit.pressed-x, canvas-hit.cx);
                     y: Math.min(canvas-hit.pressed-y, canvas-hit.cy);
                     width: Math.abs(canvas-hit.cx - canvas-hit.pressed-x);
@@ -350,25 +387,53 @@ export component SheetView inherits Rectangle {
                     border-color: #f59e0b;
                 }
 
-                // 没有图片时的空状态说明（画布恒为深色，文字用固定浅色）。
                 if !SheetPage.has-image : VerticalLayout {
                     alignment: center;
-                    spacing: 6px;
-                    Text {
-                        text: "导入答题卡图片开始框选";
-                        color: #e6e8eb;
-                        font-size: 14px;
-                        horizontal-alignment: center;
+                    spacing: 12px;
+                    HorizontalLayout { alignment: center;
+                        Image { width: 96px; height: 96px; source: @image-url("../icons/scan.svg"); }
                     }
-                    Text {
-                        text: "不含 PDF 导入、多份切换与红笔批注图导出";
-                        color: #8a8f99;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
+                    Heading { text: "从一份答题卡开始"; font-size: 19px; horizontal-alignment: center; }
+                    Caption { text: SheetPage.regions.length>0 ? "题区模板已载入，选择同版式答卷即可开始" : "多选图片或导入 PDF，每页一份答卷。框选一次题区即可批量批改。"; horizontal-alignment: center; }
+                    Rectangle { height: 6px; }
+                    HorizontalLayout { alignment: center;
+                        spacing: 10px;
+                        if SheetPage.regions.length==0 : Btn { label: "载入模板"; active: !SheetPage.busy; pressed => { SheetPage.action("load"); } }
+                        Btn { label: SheetPage.importing ? "正在读取…" : "选择图片或 PDF"; primary: true; active: !SheetPage.busy; pressed => { SheetPage.import-image(); } }
                     }
                 }
-
+                                // 整个画布的鼠标交互：按下时判断是否点在已有题区内；松开时把拖拽矩形交给 Rust。
+                canvas-hit := TouchArea {
+                    property <length> cx;   // 拖动过程中的当前点
+                    property <length> cy;
+                    property <length> start-x;
+                    property <length> start-y;
+                    enabled: SheetPage.has-image && !SheetPage.busy;
+                    mouse-cursor: SheetPage.draw-mode ? MouseCursor.crosshair : MouseCursor.default;
+                    changed pressed => {
+                        if (self.pressed) {
+                            self.start-x=canvas.dx; self.start-y=canvas.dy; self.cx = self.pressed-x;
+                            self.cy = self.pressed-y;
+                            SheetPage.canvas-press((self.pressed-x - img.x) / img.width, (self.pressed-y - img.y) / img.height);
+                        } else {
+                            SheetPage.canvas-release(
+                                (self.pressed-x - img.x) / img.width,
+                                (self.pressed-y - img.y) / img.height,
+                                (self.cx - img.x) / img.width,
+                                (self.cy - img.y) / img.height);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            self.cx = self.mouse-x;
+                            self.cy = self.mouse-y;
+                            if !SheetPage.draw-mode || SheetPage.locked {
+                                canvas.dx=Math.clamp(self.start-x + self.cx - self.pressed-x, -Math.max(0px,(img.width - canvas.width)/2),Math.max(0px,(img.width - canvas.width)/2));
+                                canvas.dy=Math.clamp(self.start-y + self.cy - self.pressed-y, -Math.max(0px,(img.height - canvas.height)/2),Math.max(0px,(img.height - canvas.height)/2));
+                            }
+                        }
+                    }
+                }
                 // 缩放条：只改变显示倍数，识别始终使用原图像素。
                 if SheetPage.has-image : Rectangle {
                     x: canvas.width - self.width - 12px;
@@ -399,36 +464,10 @@ export component SheetView inherits Rectangle {
                     }
                 }
 
-                // 整个画布的鼠标交互：按下时判断是否点在已有题区内；松开时把拖拽矩形交给 Rust。
-                canvas-hit := TouchArea {
-                    property <length> cx;   // 拖动过程中的当前点
-                    property <length> cy;
-                    enabled: SheetPage.has-image;
-                    mouse-cursor: SheetPage.draw-mode ? MouseCursor.crosshair : MouseCursor.default;
-                    changed pressed => {
-                        if (self.pressed) {
-                            self.cx = self.pressed-x;
-                            self.cy = self.pressed-y;
-                            SheetPage.canvas-press((self.pressed-x - img.x) / img.width, (self.pressed-y - img.y) / img.height);
-                        } else {
-                            SheetPage.canvas-release(
-                                (self.pressed-x - img.x) / img.width,
-                                (self.pressed-y - img.y) / img.height,
-                                (self.cx - img.x) / img.width,
-                                (self.cy - img.y) / img.height);
-                        }
-                    }
-                    moved => {
-                        if (self.pressed) {
-                            self.cx = self.mouse-x;
-                            self.cy = self.mouse-y;
-                        }
-                    }
-                }
             }
 
             // 右：题区模板与批改详情（固定 340px）
-            Card {
+            if SheetPage.has-image || SheetPage.regions.length>0 : Card {
                 width: 340px;
                 horizontal-stretch: 0;
                 VerticalLayout {
@@ -440,8 +479,20 @@ export component SheetView inherits Rectangle {
                         height: 22px;
                         vertical-stretch: 0;
                         spacing: 8px;
-                        Heading { text: "题区模板与批改详情"; horizontal-stretch: 1; }
+                        Heading { text: "题区与评分"; horizontal-stretch: 1; }
                         Caption { text: SheetPage.count-text; horizontal-stretch: 0; }
+                    }
+                    HorizontalLayout {
+                        height: 32px; spacing: 8px; alignment: start;
+                        if !SheetPage.locked : Btn { label: "载入模板"; active: !SheetPage.busy; pressed => { SheetPage.action("load"); } }
+                        if SheetPage.locked : Btn { label: "编辑模板"; active: !SheetPage.busy; pressed => { root.mode="unlock"; confirm.show(); } }
+                        Btn { label: "保存模板"; active: !SheetPage.busy && SheetPage.regions.length>0; pressed => { SheetPage.action("save"); } }
+                    }
+                    if SheetPage.has-image : Caption { text: SheetPage.progress; }
+                    if SheetPage.has-result && SheetPage.selected>=0 && !SheetPage.busy : HorizontalLayout {
+                        height: 32px; spacing: 8px;
+                        Input { placeholder: "人工分数 · 回车保存"; text <=> SheetPage.score; accepted => { SheetPage.action("correct"); } }
+                        Btn { label: "改分"; active: SheetPage.score!=""; pressed => { SheetPage.action("correct"); } }
                     }
                     ScrollView {
                         vertical-stretch: 1;
@@ -460,7 +511,7 @@ export component SheetView inherits Rectangle {
                             }
 
                             // 选中题区的参数编辑
-                            if SheetPage.selected >= 0 : VerticalLayout {
+                            if SheetPage.selected >= 0 && !SheetPage.locked && !SheetPage.busy : VerticalLayout {
                                 spacing: 6px;
                                 Rule { }
                                 Heading { text: SheetPage.edit-heading; }

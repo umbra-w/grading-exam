@@ -1,0 +1,495 @@
+{
+  "id": "bio-2024-yongzhou-2nd-mock",
+  "title": "2024届湖南省永州市高三第二次模拟考试·生物学",
+  "subject": "生物学",
+  "fullScore": 100,
+  "questions": [
+    {
+      "questionId": "1",
+      "label": "1",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 1,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "B",
+      "stem": "合理膳食与健康生活方式（错误叙述）"
+    },
+    {
+      "questionId": "2",
+      "label": "2",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 2,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "D",
+      "stem": "细胞结构与功能（错误叙述）"
+    },
+    {
+      "questionId": "3",
+      "label": "3",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 3,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "D",
+      "stem": "ATP 驱动泵的跨膜转运类型"
+    },
+    {
+      "questionId": "4",
+      "label": "4",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 4,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "C",
+      "stem": "精原细胞有丝分裂与减数分裂的 32P 标记模型"
+    },
+    {
+      "questionId": "5",
+      "label": "5",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 5,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "C",
+      "stem": "蜜蜂幼虫取食蜂王浆与 DNA 甲基化"
+    },
+    {
+      "questionId": "6",
+      "label": "6",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 6,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "A",
+      "stem": "超深渊狮子鱼的进化与基因频率"
+    },
+    {
+      "questionId": "7",
+      "label": "7",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 7,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "D",
+      "stem": "肌肉运动时乳酸代谢与血流调节"
+    },
+    {
+      "questionId": "8",
+      "label": "8",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 8,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "D",
+      "stem": "2 型糖尿病“黎明现象”与生物钟基因表达"
+    },
+    {
+      "questionId": "9",
+      "label": "9",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 9,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "A",
+      "stem": "流感病毒感染、BHB 与 CD4+T 细胞免疫"
+    },
+    {
+      "questionId": "10",
+      "label": "10",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 10,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "C",
+      "stem": "乔木种群径级结构与坡向"
+    },
+    {
+      "questionId": "11",
+      "label": "11",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 11,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "B",
+      "stem": "新冠病毒 S 蛋白单克隆抗体制备"
+    },
+    {
+      "questionId": "12",
+      "label": "12",
+      "section": "一、选择题（单选，每题 2 分）",
+      "index": 12,
+      "type": "choice",
+      "fullScore": 2,
+      "referenceAnswer": "B",
+      "stem": "聚乙烯降解菌的筛选与富集培养"
+    },
+    {
+      "questionId": "13",
+      "label": "13",
+      "section": "二、选择题（多选，每题 4 分）",
+      "index": 13,
+      "type": "choice",
+      "fullScore": 4,
+      "referenceAnswer": "AC",
+      "partialScore": 2,
+      "stem": "ATRA 与 ACM 诱导胚胎干细胞分化"
+    },
+    {
+      "questionId": "14",
+      "label": "14",
+      "section": "二、选择题（多选，每题 4 分）",
+      "index": 14,
+      "type": "choice",
+      "fullScore": 4,
+      "referenceAnswer": "C",
+      "partialScore": 2,
+      "stem": "XY 型动物 X 连锁毛色基因的表观遗传"
+    },
+    {
+      "questionId": "15",
+      "label": "15",
+      "section": "二、选择题（多选，每题 4 分）",
+      "index": 15,
+      "type": "choice",
+      "fullScore": 4,
+      "referenceAnswer": "ACD",
+      "partialScore": 2,
+      "stem": "拟南芥乙烯信号途径"
+    },
+    {
+      "questionId": "16",
+      "label": "16",
+      "section": "二、选择题（多选，每题 4 分）",
+      "index": 16,
+      "type": "choice",
+      "fullScore": 4,
+      "referenceAnswer": "BD",
+      "partialScore": 2,
+      "stem": "河流裸石微生物群落的演替"
+    },
+    {
+      "questionId": "17-1",
+      "label": "17(1)",
+      "parent": "17",
+      "section": "三、非选择题（共 60 分）",
+      "index": 17,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "叶绿体类囊体薄膜",
+      "scoringPoints": [
+        "答出“叶绿体类囊体薄膜”（或类囊体薄膜）得 2 分"
+      ],
+      "stem": "光系统Ⅰ和光系统Ⅱ中电子被光激发反应的场所"
+    },
+    {
+      "questionId": "17-2",
+      "label": "17(2)",
+      "parent": "17",
+      "section": "三、非选择题（共 60 分）",
+      "index": 18,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "ATP；H2O；光能→电能→NADPH 中的化学能",
+      "scoringPoints": [
+        "第一空 ATP（1 分）",
+        "第二空 H2O（1 分）",
+        "第三空 光能（→电能）→NADPH 中的化学能（2 分，答出光能转化为活跃化学能可酌情给分）"
+      ],
+      "stem": "光系统Ⅱ电子传递的能量转化与电子来源"
+    },
+    {
+      "questionId": "17-3",
+      "label": "17(3)",
+      "parent": "17",
+      "section": "三、非选择题（共 60 分）",
+      "index": 19,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "降低",
+      "scoringPoints": [
+        "答“降低”（或下降、减弱）得 2 分"
+      ],
+      "stem": "CO2 浓度降低时电子传递速率的变化"
+    },
+    {
+      "questionId": "17-4",
+      "label": "17(4)",
+      "parent": "17",
+      "section": "三、非选择题（共 60 分）",
+      "index": 20,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "常温+CO2 处理组叶片中淀粉积累过多，抑制了光合作用；单独增施 CO2 时间不宜超过 30（29）天，增施 CO2 时适当提高温度",
+      "scoringPoints": [
+        "原因：常温+CO2 处理组叶片中淀粉积累过多，进而抑制光合作用（2 分）",
+        "建议：单独增施 CO2 时间不宜超过 30（或 29）天；增施 CO2 时适当提高温度（每点 1 分，共 2 分）"
+      ],
+      "stem": "“光合适应”的原因与合理化建议"
+    },
+    {
+      "questionId": "18-1",
+      "label": "18(1)",
+      "parent": "18",
+      "section": "三、非选择题（共 60 分）",
+      "index": 21,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "维持酸碱平衡（pH 稳定）；细胞发生渗透作用失水，甚至死亡",
+      "scoringPoints": [
+        "第一空 维持酸碱平衡（pH 稳定）（2 分）",
+        "第二空 细胞渗透失水（甚至死亡）（2 分）"
+      ],
+      "stem": "任氏液中 NaHCO3、NaH2PO4 的作用及葡萄糖浓度过高的影响"
+    },
+    {
+      "questionId": "18-2",
+      "label": "18(2)",
+      "parent": "18",
+      "section": "三、非选择题（共 60 分）",
+      "index": 22,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "E：NA+PT；F：酒精+PT（顺序可互换）",
+      "scoringPoints": [
+        "E、F 分别填 NA+PT 与酒精+PT，填对得 2 分（顺序可变）"
+      ],
+      "stem": "实验分组 E、F 的处理"
+    },
+    {
+      "questionId": "18-3",
+      "label": "18(3)",
+      "parent": "18",
+      "section": "三、非选择题（共 60 分）",
+      "index": 23,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "酒精通过 NA 受体参与的途径显著延长了屈反射时长，酒后驾车导致司机反应迟钝",
+      "scoringPoints": [
+        "答出“酒精通过 NA 受体参与的途径延长屈反射时长”得 1 分，联系酒后驾车反应迟钝得 1 分"
+      ],
+      "stem": "酒后驾车危险的生物学机理"
+    },
+    {
+      "questionId": "18-4",
+      "label": "18(4)",
+      "parent": "18",
+      "section": "三、非选择题（共 60 分）",
+      "index": 24,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "先麻醉传入神经再麻醉传出神经",
+      "scoringPoints": [
+        "答“先麻醉传入神经，再麻醉传出神经”（顺序正确）得 2 分"
+      ],
+      "stem": "可卡因对坐骨神经传入、传出神经的麻醉顺序"
+    },
+    {
+      "questionId": "18-5",
+      "label": "18(5)",
+      "parent": "18",
+      "section": "三、非选择题（共 60 分）",
+      "index": 25,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "在刺激点 A 给予刺激，观察腓肠肌收缩情况，结果为腓肠肌收缩；在刺激点 B 给予刺激，观察电表指针偏转情况，结果为电表指针不发生偏转",
+      "scoringPoints": [
+        "刺激 A 点腓肠肌收缩得 1 分",
+        "刺激 B 点电表指针不偏转得 1 分"
+      ],
+      "stem": "验证神经-肌肉突触兴奋传递单向性的实验设计与结果预测"
+    },
+    {
+      "questionId": "19-1",
+      "label": "19(1)",
+      "parent": "19",
+      "section": "三、非选择题（共 60 分）",
+      "index": 26,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "隐性；2/3",
+      "scoringPoints": [
+        "第一空 隐性（2 分）",
+        "第二空 2/3（2 分）"
+      ],
+      "stem": "玉米干瘪性状显隐性及亲本杂合子比例"
+    },
+    {
+      "questionId": "19-2",
+      "label": "19(2)",
+      "parent": "19",
+      "section": "三、非选择题（共 60 分）",
+      "index": 27,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "一对；若两对等位基因位于 2 对同源染色体上，F1 中雄性可育∶雄性不育=3∶1；5∶1",
+      "scoringPoints": [
+        "第一空 一对（1 分）",
+        "理由：若位于两对同源染色体上，F1 可育∶不育=3∶1（1 分）",
+        "正常种子∶干瘪种子=5∶1（2 分）"
+      ],
+      "stem": "A/a、M/m 的染色体位置判断与随机授粉子代表型比"
+    },
+    {
+      "questionId": "19-3",
+      "label": "19(3)",
+      "parent": "19",
+      "section": "三、非选择题（共 60 分）",
+      "index": 28,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "1/2",
+      "scoringPoints": [
+        "答“1/2”得 2 分"
+      ],
+      "stem": "转基因植株自交产生黄色雄性不育种子的比例"
+    },
+    {
+      "questionId": "19-4",
+      "label": "19(4)",
+      "parent": "19",
+      "section": "三、非选择题（共 60 分）",
+      "index": 29,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "3/16",
+      "scoringPoints": [
+        "答“3/16”得 2 分"
+      ],
+      "stem": "F2 植株中雄性不育植株所占比例"
+    },
+    {
+      "questionId": "20-1",
+      "label": "20(1)",
+      "parent": "20",
+      "section": "三、非选择题（共 60 分）",
+      "index": 30,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "分解者；三",
+      "scoringPoints": [
+        "第一空 分解者（2 分）",
+        "第二空 三（三级消费者）（2 分）"
+      ],
+      "stem": "生态系统碳循环模型与消费者级别"
+    },
+    {
+      "questionId": "20-2",
+      "label": "20(2)",
+      "parent": "20",
+      "section": "三、非选择题（共 60 分）",
+      "index": 31,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "1%~4%",
+      "scoringPoints": [
+        "答“1%~4%”得 2 分"
+      ],
+      "stem": "能量流动传递效率计算"
+    },
+    {
+      "questionId": "20-3",
+      "label": "20(3)",
+      "parent": "20",
+      "section": "三、非选择题（共 60 分）",
+      "index": 32,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "6~10 天肉食动物和腐食动物的平均捕获量显著增加，植食动物平均捕获量明显减少",
+      "scoringPoints": [
+        "答出肉食、腐食动物捕获量显著增加得 2 分",
+        "答出植食动物捕获量明显减少得 2 分"
+      ],
+      "stem": "人为增加光照时间影响节肢动物活跃程度的依据"
+    },
+    {
+      "questionId": "20-4",
+      "label": "20(4)",
+      "parent": "20",
+      "section": "三、非选择题（共 60 分）",
+      "index": 33,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "11~15 天数据可与 1~5 天数据对比，评估研究的稳定性（分析人工光照是否对节肢动物群落产生不可逆影响）",
+      "scoringPoints": [
+        "答出“与 1~5 天对照/评估不可逆影响/检验稳定性”得 2 分"
+      ],
+      "stem": "设置 11~15 天无光照期的目的"
+    },
+    {
+      "questionId": "21-1",
+      "label": "21(1)",
+      "parent": "21",
+      "section": "三、非选择题（共 60 分）",
+      "index": 34,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "利用 PCR 获取目的基因",
+      "scoringPoints": [
+        "答“PCR 扩增（获取目的基因）”得 2 分；答“从基因文库获取”可酌情给分"
+      ],
+      "stem": "获取目的基因的方法"
+    },
+    {
+      "questionId": "21-2",
+      "label": "21(2)",
+      "parent": "21",
+      "section": "三、非选择题（共 60 分）",
+      "index": 35,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "T4",
+      "scoringPoints": [
+        "答“T4”得 2 分"
+      ],
+      "stem": "平末端与黏性末端连接所需 DNA 连接酶"
+    },
+    {
+      "questionId": "21-3",
+      "label": "21(3)",
+      "parent": "21",
+      "section": "三、非选择题（共 60 分）",
+      "index": 36,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "萎锈灵",
+      "scoringPoints": [
+        "答“萎锈灵”得 2 分"
+      ],
+      "stem": "筛选转化菌株的标记基因与选择试剂"
+    },
+    {
+      "questionId": "21-4",
+      "label": "21(4)",
+      "parent": "21",
+      "section": "三、非选择题（共 60 分）",
+      "index": 37,
+      "type": "short",
+      "fullScore": 2,
+      "referenceAnswer": "443",
+      "scoringPoints": [
+        "答“443”得 2 分"
+      ],
+      "stem": "Pgpd 启动子的碱基长度"
+    },
+    {
+      "questionId": "21-5",
+      "label": "21(5)",
+      "parent": "21",
+      "section": "三、非选择题（共 60 分）",
+      "index": 38,
+      "type": "short",
+      "fullScore": 4,
+      "referenceAnswer": "①②④⑥；导入 Pcbh2 和 yfp 的菌株在以纤维素为碳源培养时，荧光显微镜明场下可观察到灵芝菌丝发黄色荧光，野生型菌株无荧光；以葡萄糖为碳源时两者均无黄色荧光",
+      "scoringPoints": [
+        "实验材料 ①②④⑥（2 分）",
+        "结果：纤维素条件下导入 Pcbh2 和 yfp 的菌株发黄色荧光而野生型无荧光；葡萄糖条件下两者均无荧光（2 分）"
+      ],
+      "stem": "验证 Pcbh2 启动子纤维素诱导活性的实验材料与预期结果"
+    }
+  ],
+  "createdAt": 0,
+  "updatedAt": 0,
+  "source": "2024届湖南省永州市高三第二次模拟生物试题（试题正文+答案解析）",
+  "note": "非选择题逐空分值原卷未标注，按每题 12 分分配（见文件头注释），可在导入前自行调整。"
+}

@@ -197,6 +197,35 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
         }
     });
 
+    ui.on_toggle_compact({
+        let weak = ui.as_weak();
+        let saved = std::cell::Cell::new(None);
+        move || {
+            use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
+            let Some(ui) = weak.upgrade() else { return };
+            let win = ui.window();
+            let compact = !ui.get_compact();
+            if compact {
+                saved.set(Some((win.size(), win.position(), win.is_maximized())));
+                win.set_maximized(false);
+            }
+            ui.set_compact(compact);
+            win.with_winit_window(|w| {
+                if compact {
+                    w.set_min_inner_size(None::<slint::winit_030::winit::dpi::PhysicalSize<u32>>);
+                }
+                w.set_window_level(if compact { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+            });
+            if compact {
+                win.set_size(slint::LogicalSize::new(524., 102.));
+            } else if let Some((size, pos, maximized)) = saved.take() {
+                win.set_position(pos);
+                win.set_size(size);
+                win.set_maximized(maximized);
+            }
+        }
+    });
+
     ui.on_toggle_log({
         let weak = ui.as_weak();
         let state = state.clone();
@@ -249,6 +278,7 @@ pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
             }
             let u = &app.db.usage_totals;
             let usage = if u.cost_cny > 0.0 { format!("用量 {} tok（约 ¥{:.4}）", u.total, u.cost_cny) } else { format!("用量 {} tok", u.total) };
+            ui.set_pending(app.db.review_queue.iter().filter(|q|q.status==ReviewStatus::Pending).count() as i32);
             let picks = app.browser.snapshot.picks.len();
             let logs = log_text(&app);
             drop(app);
@@ -294,7 +324,7 @@ struct Page;
 impl Page {
     const KEYS: [&'static str; 8] = ["sheet", "paper", "exam", "browser", "single", "review", "analysis", "settings"];
     fn default_index() -> i32 {
-        7
+        0
     }
     fn index_of(key: &str) -> Option<i32> {
         Self::KEYS.iter().position(|k| *k == key).map(|i| i as i32)

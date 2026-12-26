@@ -8,7 +8,7 @@ use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, NoticeKind};
 use crate::ui::GradingApp;
 use eframe::egui::{self, Ui};
-use serde_json::Value;
+use crate::core::{answer_import,sheet};
 use std::collections::HashMap;
 use std::sync::mpsc;
 
@@ -29,6 +29,7 @@ impl PaperQ {
 
 pub enum BatchEvent {
     Progress(String),
+    Usage(TokenUsage),
     Sheet(StudentResult),
     Review(ReviewItem),
     Error(String),
@@ -44,7 +45,7 @@ pub struct PaperState {
     pub results: Vec<StudentResult>,
     pub report: Option<PaperReport>,
     pub export_msg: Option<(bool, String)>,
-    pub images: Vec<(String, String)>,
+    pub images: Vec<(String, String, String)>,
     pub batch_rx: Option<mpsc::Receiver<BatchEvent>>,
     pub batch_busy: bool,
     pub batch_log: Vec<String>,
@@ -115,6 +116,27 @@ pub(crate) fn export_report(app: &mut GradingApp, excel: bool) {
     }
 }
 
+fn check_scan(data:&str)->Result<(),String>{
+    use base64::Engine;
+    let (_,encoded)=data.split_once(',').ok_or("无效的图片数据")?;
+    let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|"图片编码错误")?;
+    let img=image::load_from_memory(&bytes).map_err(|_|"图片解码失败")?.into_rgba8();
+    let stats=sheet::stats_from_image_data(img.as_raw(),None);
+    if sheet::classify_blank_paper(stats.as_ref())==sheet::BlankVerdict::Blank{
+        return Err("疑似空白卷".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn white_photo_blocked_before_network(){
+    use base64::Engine;
+    let mut bytes=std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(300,300,image::Rgba([255;4])).write_to(&mut bytes,image::ImageFormat::Png).unwrap();
+    let url=format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes.into_inner()));
+    assert_eq!(check_scan(&url).unwrap_err(),"疑似空白卷");
+}
+
 pub(crate) fn start_batch(app: &mut GradingApp, only_first: bool) {
     let cfg = app.db.settings.ai.clone();
     if cfg.base_url.trim().is_empty() || cfg.model.trim().is_empty() {
@@ -137,12 +159,19 @@ pub(crate) fn start_batch(app: &mut GradingApp, only_first: bool) {
     let ctx = app.ctx.clone();
     app.log(LogLevel::Info, format!("开始识别 {} 张答卷（{} 题）…", imgs.len(), qs.len()));
     app.rt.spawn(async move {
-        for (file, data_url) in imgs {
+        let meta:Vec<_>=qs.iter().map(PaperQ::to_meta).collect();
+        let mut used=std::collections::HashSet::new();
+        for (i,(file, data_url, source_id)) in imgs.into_iter().enumerate() {
+            if let Err(e)=check_scan(&data_url){
+                let _=tx.send(BatchEvent::Error(format!("{file}：{e}，未调用 AI")));
+                continue;
+            }
             let _ = tx.send(BatchEvent::Progress(format!("识别 {file} …")));
             ctx.request_repaint();
             let mime = data_url.strip_prefix("data:").and_then(|r| r.split(';').next()).unwrap_or("image/png").to_string();
             let images = vec![ImagePart { data: data_url.clone(), mime }];
             let r = ai::vision_answers(&cfg, &images, qs.len() as u32).await;
+            let _=tx.send(BatchEvent::Usage(r.usage.clone()));
             if !r.ok {
                 let msg = format!("{file}：视觉识别失败（{}）", r.diag.raw_snippet.clone().unwrap_or_else(|| r.text.chars().take(120).collect()));
                 let _ = tx.send(BatchEvent::Error(msg.clone()));
@@ -150,18 +179,24 @@ pub(crate) fn start_batch(app: &mut GradingApp, only_first: bool) {
                 ctx.request_repaint();
                 continue;
             }
-            let data = r.data.clone().unwrap_or(Value::Null);
-            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let exam_no = data.get("examNo").or_else(|| data.get("exam_no")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let mut answers: HashMap<i64, String> = HashMap::new();
-            if let Some(arr) = data.get("answers").and_then(|v| v.as_array()) {
-                for a in arr {
-                    if let Some(idx) = a.get("index").and_then(|v| v.as_i64()) {
-                        let text = a.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        answers.insert(idx, text);
-                    }
-                }
+            let parsed=answer_import::parse_vision_sheet(&r.data.unwrap_or_default().to_string());
+            for warning in parsed.errors {
+                let _=tx.send(BatchEvent::Progress(format!("{file}：{warning}")));
             }
+            let Some(raw)=parsed.sheet else{
+                let _=tx.send(BatchEvent::Error(format!("{file}：没有可用的转录结果")));
+                continue;
+            };
+            let aligned=answer_import::align_sheet(&raw,&meta,i,&mut used);
+            for warning in aligned.warnings {
+                let _=tx.send(BatchEvent::Progress(format!("{file}：{warning}")));
+            }
+            for item in aligned.unmatched{
+                let _=tx.send(BatchEvent::Progress(format!("{file} 未匹配 {}：{}",item.raw_index,item.text)));
+            }
+            let name=raw.name;
+            let exam_no=raw.exam_no;
+            let answers: HashMap<_,_>=aligned.submission.answers.into_iter().map(|a|(a.question_id,a.text)).collect();
             let _ = tx.send(BatchEvent::Progress(format!(
                 "识别到 {}，{}（{} 个作答）",
                 if name.is_empty() { "未识别姓名" } else { &name },
@@ -172,7 +207,13 @@ pub(crate) fn start_batch(app: &mut GradingApp, only_first: bool) {
             let mut details: Vec<GradingDetail> = Vec::new();
             let mut review_items: Vec<ReviewItem> = Vec::new();
             for (idx, q) in qs.iter().enumerate() {
-                let text = answers.get(&((idx + 1) as i64)).cloned().unwrap_or_default();
+                let Some(text)=answers.get(&q.id) else {
+                    details.push(GradingDetail{
+                        question_id:q.id.clone(),index:idx as i64,kind:q.kind,full_score:q.full_score,
+                        pending:Some(true),review_requested:true,comment:"缺少有效转录，待人工核对".into(),..Default::default()
+                    });
+                    continue;
+                };
                 let objective_ready = q.kind.is_objective_typed() && !q.reference_answer.trim().is_empty();
                 if objective_ready {
                     let opts = objective::CompareOptions::default();
@@ -204,7 +245,8 @@ pub(crate) fn start_batch(app: &mut GradingApp, only_first: bool) {
                         subject: None,
                     };
                     let g = ai::grade_question(&cfg, &aq, &text, &[]).await;
-                    match g.grade {
+                    let _=tx.send(BatchEvent::Usage(g.usage.clone()));
+                    match g.grade.filter(|g|g.ungradable!=Some(true)) {
                         Some(gr) => {
                             if let Some(it) = review::enqueue_if_needed(
                                 &gr,
@@ -256,7 +298,7 @@ pub(crate) fn start_batch(app: &mut GradingApp, only_first: bool) {
             let total = details.iter().map(|d| d.score).sum();
             let full_total = details.iter().map(|d| d.full_score).sum();
             let sheet = StudentResult {
-                submission_id: format!("img-{}", uuid::Uuid::new_v4()),
+                submission_id: source_id,
                 name: if name.is_empty() { file.clone() } else { name },
                 exam_no,
                 details,
@@ -284,6 +326,7 @@ pub fn poll(app: &mut GradingApp) {
     let mut got_sheet = false;
     for e in events {
         match e {
+            BatchEvent::Usage(u)=>app.db.usage_totals.add(&u),
             BatchEvent::Progress(m) => {
                 app.paper.batch_log.push(m.clone());
                 app.log(LogLevel::Info, m);
@@ -297,8 +340,13 @@ pub fn poll(app: &mut GradingApp) {
                 app.persist();
             }
             BatchEvent::Sheet(s) => {
-                // 同一名学生（姓名+考号）再次识别时覆盖旧结果，避免"先试一张"后重复计入。
-                if let Some(pos) = app.paper.results.iter().position(|r| r.name == s.name && r.exam_no == s.exam_no) {
+                // 试一张后重跑按图片条目更新。同名同号的其他图片保留给教师复核。
+                if app.paper.results.iter().any(|r|r.submission_id!=s.submission_id && r.name==s.name && r.exam_no==s.exam_no) {
+                    let msg=format!("{}（{}）有多份答卷，已分别保留，请核对身份",s.name,s.exam_no);
+                    app.paper.batch_log.push(msg.clone());
+                    app.log(LogLevel::Warn,msg);
+                }
+                if let Some(pos) = app.paper.results.iter().position(|r|r.submission_id==s.submission_id) {
                     app.paper.results[pos] = s;
                 } else {
                     app.paper.results.push(s);
@@ -306,6 +354,7 @@ pub fn poll(app: &mut GradingApp) {
                 got_sheet = true;
             }
             BatchEvent::Done => {
+                app.persist();
                 app.paper.batch_busy = false;
                 app.paper.batch_rx = None;
                 if got_sheet || !app.paper.results.is_empty() {
@@ -417,7 +466,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                     if let Some(paths) = rfd::FileDialog::new().add_filter("图片", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_files() {
                         for path in paths {
                             match super::single::read_image_as_data_url(&path) {
-                                Ok(url) => app.paper.images.push((path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), url)),
+                                Ok(url) => app.paper.images.push((path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), url,uuid::Uuid::new_v4().to_string())),
                                 Err(e) => app.log(LogLevel::Error, e),
                             }
                         }
@@ -437,7 +486,7 @@ pub fn show(app: &mut GradingApp, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     widgets::field_label(ui, &p, "已选图片");
                     let mut remove_idx = None;
-                    for (i, (name, url)) in app.paper.images.iter().enumerate() {
+                    for (i, (name, url, _)) in app.paper.images.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             widgets::badge_default(ui, &p, name);

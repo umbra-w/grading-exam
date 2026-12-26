@@ -2253,7 +2253,7 @@ pub async fn optimize_criteria(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -2320,6 +2320,12 @@ mod tests {
             payload,
             json!({ "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150 }),
         )
+    }
+
+    pub(crate) async fn mock_grades(messages: Vec<Value>) -> (AIConfig, impl Drop) {
+        let responses = messages.into_iter().map(|v| (200, completion_default(json!({"content":v.to_string()})))).collect();
+        let server = MockServer::start(responses).await;
+        (http_cfg(&server.base_url, "gpt-4o", ProviderId::Custom), server)
     }
 
     struct MockServer {

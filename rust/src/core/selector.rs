@@ -695,12 +695,13 @@ pub fn selector_still_valid_script(selector: &str) -> String {
 
 /* --------------------------------------------------------- 测试 */
 
-// ⚠ 这组测试依赖一个尚未写出的迷你 DOM 夹具（`adapters::testdom::MiniDom` 与 tests/fixtures 下的页面），
-// 在夹具补齐前先不参与编译。生产代码（1–694 行）已通过 `cargo check`；见 MIGRATION.md 的未决项。
-#[cfg(any())]
+#[cfg(test)]
+#[path = "selector_fixture.rs"]
+mod fixture;
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::adapters::testdom::MiniDom;
+    use super::fixture::MiniDom;
 
     const PLAIN_DOM: &str = include_str!("../../../tests/fixtures/plain-dom.html");
     const PARENT_IFRAME: &str = include_str!("../../../tests/fixtures/parent-iframe.html");

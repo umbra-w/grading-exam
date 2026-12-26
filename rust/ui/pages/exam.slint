@@ -145,6 +145,7 @@ export global ExamPage {
     in property <[ExamTypeRow]> by-type;
 
     callback new-exam();
+    callback preset();
     callback open-exam(string);
     callback delete-exam(string);
     callback save-exam();
@@ -157,7 +158,10 @@ export global ExamPage {
     callback import-csv();
     callback add-sheet();
     callback delete-sheet(int);
-    callback grade();
+    in property <bool> has-ai-scores;
+    callback grade(bool);
+    callback grade-ai();
+    in property <bool> ai-busy;
     callback toggle-result(string);
     callback draft-start(int);
     callback draft-save(int);
@@ -234,6 +238,21 @@ component Banner inherits Rectangle {
 }
 
 export component ExamView inherits Rectangle {
+    regrade := PopupWindow {
+        x: (root.width - 340px)/2; y: root.height/3;
+        width: 340px;
+        Card {
+            VerticalLayout {
+                padding: 16px; spacing: 12px;
+                Note { text: "全部重判会清除未确认的 AI 分数并自动保存。人工改分和已确认分数会保留。"; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    Btn { label: "取消"; pressed => { regrade.close(); } }
+                    Btn { label: "清除 AI 分并重判"; danger: true; pressed => { regrade.close(); ExamPage.grade(false); } }
+                }
+            }
+        }
+    }
     ScrollView {
         width: parent.width;
         height: parent.height;
@@ -250,7 +269,7 @@ export component ExamView inherits Rectangle {
                 VerticalLayout {
                     padding: 20px;
                     spacing: 12px;
-                    Heading { text: "阅卷任务"; }
+
 
                     if ExamPage.msg != "" : Banner {
                         text: ExamPage.msg;
@@ -277,18 +296,19 @@ export component ExamView inherits Rectangle {
                         height: 32px;
                         spacing: 8px;
                         Text {
-                            text: "阅卷任务列表";
+                            text: "我的试卷";
                             color: Theme.text;
                             font-size: 12.5px;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
                         Rectangle { horizontal-stretch: 1; }
-                        Btn { label: "新建自定义任务"; pressed => { ExamPage.new-exam(); } }
+                        Btn { label: "永州二模 · 生物"; active: !ExamPage.ai-busy; pressed => { ExamPage.preset(); } }
+                        Btn { label: "新建任务"; primary: true; active: !ExamPage.ai-busy; pressed => { ExamPage.new-exam(); } }
                     }
                     if ExamPage.exams.length == 0 : Text {
                         height: 64px;
-                        text: "暂无阅卷任务";
+                        text: "新建任务，自定义题目与答案。也可以从右上角的预置试卷开始。";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -590,10 +610,24 @@ export component ExamView inherits Rectangle {
                         spacing: 10px;
                         alignment: start;
                         Btn {
-                            label: "重新判分";
+                            label: ExamPage.has-ai-scores ? "判新答卷" : ExamPage.has-results ? "重新判分" : "本地判分";
                             primary: true;
-                            active: ExamPage.sheets.length > 0 && ExamPage.questions.length > 0;
-                            pressed => { ExamPage.grade(); }
+                            active: !ExamPage.ai-busy && ExamPage.sheets.length > 0 && ExamPage.questions.length > 0;
+                            pressed => { ExamPage.grade(ExamPage.has-ai-scores); }
+                        }
+                        if ExamPage.has-ai-scores : Btn {
+                            label: "全部重判…";
+                            active: !ExamPage.ai-busy;
+                            pressed => { regrade.show(); }
+
+                        }
+                        Btn {
+                            label: ExamPage.ai-busy ? "评分中…" : "AI 批改待评题";
+                            active: !ExamPage.ai-busy && ExamPage.pending-rows.length>0;
+                            pressed => { ExamPage.grade-ai(); }
+                        }
+                        Caption {
+                            text: "仅发送题目、评分依据和作答，评分后自动保存任务";
                         }
                     }
                     Text {

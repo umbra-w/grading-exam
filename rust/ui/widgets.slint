@@ -28,6 +28,7 @@ export component Note inherits Text {
 
 export component Input inherits Rectangle {
     in property <string> placeholder;
+    callback accepted();
     in property <bool> secret: false;
     in property <bool> mono: false;
     in-out property <string> text;
@@ -46,6 +47,7 @@ export component Input inherits Rectangle {
         font-family: root.mono ? "Cascadia Mono" : "Microsoft YaHei UI";
         vertical-alignment: center;
         single-line: true;
+        accepted => { root.accepted(); }
         input-type: root.secret ? InputType.password : InputType.text;
     }
     if root.text == "" && !input.has-focus : Text {
@@ -212,7 +214,7 @@ export component Btn inherits Rectangle {
     border-radius: 8px;
     background: !root.active ? Theme.surface : root.primary ? (hit.has-hover ? Theme.accent-strong : Theme.accent) : hit.has-hover ? Theme.hover : Theme.surface;
     border-width: 1px;
-    border-color: root.primary ? Theme.accent : root.danger ? Theme.danger : root.active ? Theme.stroke-strong : Theme.stroke;
+    border-color: !root.active ? Theme.stroke : root.primary ? Theme.accent : root.danger ? Theme.danger : root.active ? Theme.stroke-strong : Theme.stroke;
     txt := Text {
         text: root.label;
         color: !root.active ? Theme.faint : root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;

@@ -2,7 +2,7 @@
 // 各页面在 pages/ 下，主题与基础组件在 theme.slint / widgets.slint。
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Btn, Caption } from "widgets.slint";
+import { Btn, Caption, Input } from "widgets.slint";
 import { SettingsPage, SettingsView } from "pages/settings.slint";
 import { ReviewDraft, ReviewItem } from "pages/review.slint";
 import { ReviewPage, ReviewView } from "pages/review.slint";
@@ -19,6 +19,7 @@ component NavItem inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <bool> active: false;
+    in property <int> count;
     callback pressed();
     height: 40px;
     border-radius: 9px;
@@ -42,6 +43,13 @@ component NavItem inherits Rectangle {
             vertical-alignment: center;
         }
     }
+    if root.count>0 : Rectangle {
+        width: 28px; height: 20px;
+        x: parent.width - 32px; y: 10px;
+        border-radius: 10px;
+        background: Theme.accent;
+        Text { text: root.count>99 ? "99+" : root.count; font-size: 11px; color: Theme.on-accent; horizontal-alignment: center; vertical-alignment: center; }
+    }
     hit := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.pressed(); }
@@ -54,16 +62,19 @@ export component AppWin inherits Window {
     icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 860px;
-    min-width: 1040px;
-    min-height: 700px;
+    min-width: compact ? 480px : 1040px;
+    min-height: compact ? 98px : 700px;
+    in property <bool> compact;
+    callback toggle-compact();
     background: Theme.canvas;
     default-font-family: "Microsoft YaHei UI";
     default-font-size: 14px;
 
-    in-out property <int> page: 7;
+    in-out property <int> page: 0;
     in-out property <bool> theme-dark: false;
     in-out property <int> theme-style: 0;
     in-out property <bool> log-open: false;
+    in property <int> pending;
     in property <string> version-text;
     in property <string> usage-text;
     in property <string> pick-text;
@@ -87,10 +98,30 @@ export component AppWin inherits Window {
     changed theme-dark => { root.sync-theme(); }
     changed theme-style => { root.sync-theme(); }
 
-    HorizontalLayout {
+    Rectangle { background: Theme.canvas; }
+    if root.compact : VerticalLayout {
+        padding: 12px; spacing: 8px;
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+            Image { source: @image-url("../assets/icon.png"); width: 28px; height: 28px; }
+            Caption { text: BrowserPage.running ? BrowserPage.stage-text : "满分 " + BrowserPage.full-score-text; horizontal-stretch: 1; }
+            Input {
+                width: 88px; placeholder: "分数"; text <=> BrowserPage.manual-score-text;
+                accepted => { if BrowserPage.can-fill {BrowserPage.fill-clicked();} }
+            }
+            Btn { label: "填分 ↵"; primary: true; active: BrowserPage.can-fill; pressed => { BrowserPage.fill-clicked(); } }
+            Btn { label: "还原"; pressed => { root.toggle-compact(); } }
+        }
+        Caption {
+            text: root.notice!="" ? root.notice : BrowserPage.guard-halted ? BrowserPage.guard-text : !BrowserPage.win-open ? "请先打开阅卷页面" : BrowserPage.has-readback ? BrowserPage.readback-text : BrowserPage.can-fill ? "回车填分，提交请回到完整窗口确认" : "请先拾取分数输入框";
+            color: root.notice-error || BrowserPage.guard-halted || BrowserPage.readback-kind=="red" ? Theme.danger : Theme.muted;
+        }
+    }
+    if !root.compact : HorizontalLayout {
         // ───────────────────────── 侧栏：四周留出边距的圆角面板
         Rectangle {
-            width: 224px;
+            width: 208px;
             background: Theme.canvas;
             Rectangle {
                 x: 10px;
@@ -111,15 +142,15 @@ export component AppWin inherits Window {
                         spacing: 10px;
                         padding-left: 8px;
                         Image {
-                            width: 26px;
-                            height: 26px;
+                            width: 34px;
+                            height: 34px;
                             y: (parent.height - self.height) / 2;
                             source: Theme.style == 1 ? @image-url("icons/logo-azure.png") : Theme.style == 2 ? @image-url("icons/logo-violet.png") : @image-url("icons/logo-indigo.png");
                         }
                         Text {
                             text: "StarPaper";
                             color: Theme.text;
-                            font-size: 15.5px;
+                            font-size: 18px;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -129,18 +160,25 @@ export component AppWin inherits Window {
                         height: 22px;
                         padding-left: 10px;
                         Text {
-                            text: "功能";
+                            text: "阅卷工作台";
                             color: Theme.faint;
                             font-size: 11.5px;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
                     }
-                    for i in [0, 1, 2, 3, 4, 5, 6] : NavItem {
+                    for i in [0, 1, 2, 3, 4, 5, 6] : VerticalLayout {
+                        if i==5 : Rectangle {
+                            height: 42px;
+                            Text { x: 10px; y: 15px; text: "复核与分析"; color: Theme.faint; font-size: 11.5px; font-weight: 600; }
+                        }
+                        NavItem {
                         icon: [ @image-url("icons/nav-sheet.svg"), @image-url("icons/nav-paper.svg"), @image-url("icons/nav-exam.svg"), @image-url("icons/nav-browser.svg"), @image-url("icons/nav-single.svg"), @image-url("icons/nav-review.svg"), @image-url("icons/nav-analysis.svg") ][i];
-                        label: ["答题卡批改", "整卷阅卷", "阅卷任务", "浏览器阅卷", "智能阅卷", "复核队列", "学情分析"][i];
+                        label: ["答题卡批改", "整卷阅卷", "阅卷任务", "浏览器阅卷", "单题试评", "复核队列", "学情分析"][i];
+                        count: i==5 ? root.pending : 0;
                         active: root.page == i;
                         pressed => { root.navigate(i); }
+                        }
                     }
                     Rectangle { vertical-stretch: 1; }
                     // 控制台与设置固定在左下角，不再占用全局底栏。
@@ -189,20 +227,24 @@ export component AppWin inherits Window {
         VerticalLayout {
             // ───────────────────────── 顶栏
             Rectangle {
-                height: 54px;
+                height: 62px;
                 HorizontalLayout {
                     padding-left: 26px;
                     padding-right: 26px;
                     padding-top: 10px;
                     spacing: 12px;
                     Text {
-                        text: ["答题卡批改", "整卷阅卷", "阅卷任务", "浏览器阅卷", "智能阅卷", "复核队列", "学情分析", "设置"][root.page];
+                        text: ["答题卡批改", "整卷阅卷", "阅卷任务", "浏览器阅卷", "单题试评", "复核队列", "学情分析", "设置"][root.page];
                         color: Theme.text;
-                        font-size: 19px;
+                        font-size: 21px;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    if root.page == 3 : VerticalLayout {
+                        alignment: center;
+                        Btn { label: "悬浮填分"; active: !BrowserPage.running && !BrowserPage.confirm-top && !BrowserPage.confirm-steady; pressed => { root.toggle-compact(); } }
+                    }
                     if root.page == 5 : VerticalLayout {
                         alignment: center;
                         Btn { label: "刷新队列"; pressed => { root.navigate(5); } }

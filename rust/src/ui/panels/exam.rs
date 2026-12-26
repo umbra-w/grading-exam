@@ -14,6 +14,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub struct ExamState {
     pub summaries: Vec<ExamSummary>,
+    pub(crate) ai_rx: Option<std::sync::mpsc::Receiver<(ExamArchive,TokenUsage,usize)>>,
     pub editing: Option<ExamArchive>,
     pub csv_text: String,
     pub msg: Option<(bool, String)>,
@@ -51,8 +52,12 @@ pub(crate) fn save_archive(app: &mut GradingApp, archive: ExamArchive, ok_msg: &
         return false;
     }
     let id = archive.exam.id.clone();
-    app.db.exams.insert(id, archive);
-    app.persist();
+    let previous=app.db.exams.insert(id.clone(), archive);
+    if let Err(e)=store::save_db(&app.db,&app.data_dir) {
+        if let Some(old)=previous{app.db.exams.insert(id,old);}else{app.db.exams.remove(&id);}
+        app.exam.msg=Some((false,format!("保存失败：{e}")));
+        return false;
+    }
     app.exam.refresh_from(&app.db);
     app.exam.msg = Some((true, ok_msg.to_string()));
     true

@@ -587,7 +587,7 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
             }
             BrowserCommand::ClickAt { x, y } => {
                 let res = match session.as_mut() {
-                    Some(s) => s.client.click(x, y),
+                    Some(s) => check_button(&mut s.client, x, y).and_then(|_| s.client.click(x, y)),
                     None => Err("浏览器尚未打开".to_string()),
                 };
                 let _ = tx.send(BrowserEvent::Eval { value: None, error: res.err() });
@@ -595,14 +595,13 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
             BrowserCommand::FillScoreAt { x, y, text } => {
                 let res: Result<Option<String>, String> = (|| {
                     let s = session.as_mut().ok_or("浏览器尚未打开")?;
-                    s.client.click(x, y)?;
+                    let probe = point_input(&mut s.client, x, y, "focus")?;
+                    if probe["focused"] != true {
+                        return Err("分数框未获得焦点，已停止填分".into());
+                    }
                     s.client.select_all_and_clear()?;
                     s.client.insert_text(&text)?;
-                    // 回读当前获得焦点的输入框
-                    let read = s.client.evaluate(
-                        "(() => { const el = document.activeElement; return el && 'value' in el ? String(el.value) : null; })()",
-                        false,
-                    )?;
+                    let read = point_input(&mut s.client, x, y, "read")?["value"].clone();
                     Ok(read.as_str().map(|x| x.to_string()))
                 })();
                 match res {
@@ -624,6 +623,7 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
             BrowserCommand::ProbePoint { selector, x, y, submit_selector, submit_x, submit_y } => {
                 let js = probe_point_js(selector.as_deref(), x, y, submit_selector.as_deref(), submit_x, submit_y);
                 let res = match session.as_mut() {
+                    Some(s) if selector.is_none() => point_input(&mut s.client, x, y, "probe"),
                     Some(s) => s.client.evaluate(&js, false),
                     None => Err("浏览器尚未打开".into()),
                 };
@@ -642,6 +642,7 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
             BrowserCommand::BlurReadback { selector, x, y } => {
                 let js = blur_readback_js(selector.as_deref(), x, y);
                 let res = match session.as_mut() {
+                    Some(s) if selector.is_none() => point_input(&mut s.client, x, y, "blur"),
                     Some(s) => s.client.evaluate(&js, false),
                     None => Err("浏览器尚未打开".into()),
                 };
@@ -659,6 +660,7 @@ fn worker(rx: mpsc::Receiver<BrowserCommand>, tx: mpsc::Sender<BrowserEvent>, da
             BrowserCommand::ButtonState { selector, x, y } => {
                 let js = button_state_js(selector.as_deref(), x, y);
                 let res = match session.as_mut() {
+                    Some(s) if selector.is_none() => point_button(&mut s.client, x, y),
                     Some(s) => s.client.evaluate(&js, false),
                     None => Err("浏览器尚未打开".into()),
                 };
@@ -798,5 +800,58 @@ mod tests {
     fn profile_key_drops_query_and_hash() {
         assert_eq!(pick_profile_key("https://www.7net.cc/a/b/?x=1#h"), "https://www.7net.cc/a/b");
         assert_eq!(pick_profile_key("mark.7net.cc"), "https://mark.7net.cc");
+    }
+}
+
+// 使用浏览器的命中测试取得实际节点。在子文档所属上下文执行回读；无法解析时拒绝操作。
+fn on_point(client: &mut cdp::CdpClient, x: f64, y: f64, body: &str) -> Result<Value, String> {
+    if !x.is_finite() || !y.is_finite() || x < 0. || y < 0. {
+        return Err("无效的页面坐标".into());
+    }
+    let hit = client.call("DOM.getNodeForLocation", json!({"x":x.floor() as i32,"y":y.floor() as i32}))?;
+    let id = hit["backendNodeId"].as_i64().ok_or("未命中页面元素")?;
+    let obj = client.call("DOM.resolveNode", json!({"backendNodeId":id}))?;
+    let object = obj["object"]["objectId"].as_str().ok_or("无法定位页面元素")?;
+    let response = client.call("Runtime.callFunctionOn", json!({"objectId":object,"functionDeclaration":body,"returnByValue":true}));
+    let _ = client.call("Runtime.releaseObject", json!({"objectId":object}));
+    response?["result"].get("value").cloned().ok_or_else(|| "无法核对页面元素".into())
+}
+
+fn point_input(client: &mut cdp::CdpClient, x: f64, y: f64, action: &str) -> Result<Value, String> {
+    on_point(
+        client,
+        x,
+        y,
+        &format!(
+            r#"function(){{
+        const el=this.closest('input,textarea');
+        if (!el || el.disabled || el.readOnly || !['text','number','tel','search','textarea'].includes(el.type))
+            return {{found:false,isSubmit:!!this.closest('button,input[type=submit],[role=button]')}};
+        if ('{action}'==='focus') el.focus();
+        if ('{action}'==='blur') el.blur();
+        if(!el.isConnected) return {{found:false}};
+        return {{found:true,tag:el.tagName.toLowerCase(),id:el.id,focused:el.ownerDocument.activeElement===el,value:String(el.value)}};
+    }}"#
+        ),
+    )
+}
+
+fn point_button(client: &mut cdp::CdpClient, x: f64, y: f64) -> Result<Value, String> {
+    on_point(
+        client,
+        x,
+        y,
+        r#"function(){
+        const el=this.closest('button,a,[role=button],input[type=submit],input[type=button]');
+        return {found:!!el,disabled:!el || el.matches(':disabled,[aria-disabled=true],.disabled')};
+    }"#,
+    )
+}
+fn check_button(client: &mut cdp::CdpClient, x: f64, y: f64) -> Result<(), String> {
+    let button = point_button(client, x, y)?;
+    if button["found"] == true && button["disabled"] == false {
+        Ok(())
+    } else {
+        Err("提交按钮不可用".into())
     }
 }

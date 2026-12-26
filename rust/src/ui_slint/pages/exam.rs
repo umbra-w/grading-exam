@@ -3,7 +3,7 @@
 //! 业务逻辑全部走 `core::exam` / `core::paper`，落盘与导出复用 egui 版面板里的
 //! `save_archive` / `export_exam` / `make_new_archive` / `sync_full_score`；这里只做两件事：
 //! 把 `app.exam` 排成表格，把按钮点击翻译成对 `app.exam.editing` 的修改。
-//! 主观题在本页由人工给分，不调用 AI。
+//! 本地判分后，教师可手动给分或发起待评主观题批改。
 
 use super::super::{fmt_datetime, fmt_num, generated, notice, SharedState, AppWin};
 use crate::core::{exam, paper};
@@ -98,7 +98,7 @@ fn sync_msg(ui: &AppWin, app: &GradingApp) {
 
 /// 改了编辑中的档案：刷新时间戳并记为「未保存」。
 fn touch(archive: &mut ExamArchive) {
-    let now = now_ms();
+    let now = now_ms().max(archive.updated_at.saturating_add(1));
     archive.exam.updated_at = now;
     archive.updated_at = now;
     DIRTY.with(|d| d.set(true));
@@ -115,6 +115,9 @@ fn pull_form(ui: &AppWin, app: &mut GradingApp) {
     app.exam.new_exam_no = p.get_new_exam_no().to_string();
     app.exam.new_answers = p.get_new_answers().to_string();
     if let Some(a) = app.exam.editing.as_mut() {
+        if a.exam.title != title || a.exam.subject != subject {
+            touch(a);
+        }
         a.exam.title = title;
         a.exam.subject = subject;
         sync_full_score(a);
@@ -215,6 +218,12 @@ fn refresh(ui: &AppWin, app: &GradingApp) {
         return;
     };
     p.set_has_open(true);
+    p.set_has_ai_scores(
+        a.results
+            .iter()
+            .flat_map(|r| &r.details)
+            .any(|d| d.local == Some(false) && d.pending != Some(true) && d.adjustments.as_ref().is_none_or(Vec::is_empty)),
+    );
     if dirty {
         p.set_dirty_title(a.exam.title.trim().to_string().into());
     }
@@ -405,12 +414,36 @@ fn switch_exam(ui: &AppWin, app: &mut GradingApp, target: &str) {
 /* ------------------------------------------------------------ 对外接口 */
 
 pub fn bind(ui: &AppWin, state: &SharedState) {
+    page(ui).on_preset({
+        let weak = ui.as_weak();
+        let state = state.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut app = state.borrow_mut();
+            pull_form(&ui, &mut app);
+            let archive = biology_preset();
+            let id = archive.exam.id.clone();
+            if app.exam.editing.as_ref().is_some_and(|a| a.exam.id == id) {
+                refresh(&ui, &app);
+                return;
+            }
+            if !app.db.exams.contains_key(&id) && !save_archive(&mut app, archive, "已创建生物试卷") {
+                refresh(&ui, &app);
+                return;
+            }
+            switch_exam(&ui, &mut app, &id);
+            if app.exam.editing.as_ref().is_some_and(|a| a.exam.id == id) {
+                notice(&ui, "全卷 100 分，非选择题逐空分值为预设，可在导入答卷前调整", false);
+            }
+        }
+    });
     page(ui).on_new_exam({
         let weak = ui.as_weak();
         let state = state.clone();
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
+            pull_form(&ui, &mut app);
             switch_exam(&ui, &mut app, "new");
         }
     });
@@ -421,6 +454,11 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
         move |id| {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
+            pull_form(&ui, &mut app);
+            if app.exam.editing.as_ref().is_some_and(|a| a.exam.id == id.as_str()) {
+                refresh(&ui, &app);
+                return;
+            }
             switch_exam(&ui, &mut app, id.as_str());
         }
     });
@@ -762,10 +800,34 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
         }
     });
 
-    page(ui).on_grade({
+    page(ui).on_grade_ai({
         let weak = ui.as_weak();
         let state = state.clone();
         move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut app = state.borrow_mut();
+            if app.exam.ai_rx.is_some() {
+                return;
+            }
+            pull_form(&ui, &mut app);
+            let Some(a) = app.exam.editing.clone() else { return };
+            let cfg = app.db.settings.ai.clone();
+            if cfg.base_url.trim().is_empty() || cfg.model.trim().is_empty() {
+                fail(&ui, &mut app, "请先到设置中配置 AI 服务".into());
+                return;
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.exam.ai_rx = Some(rx);
+            page(&ui).set_ai_busy(true);
+            app.rt.spawn(async move {
+                let _ = tx.send(grade_pending(a, cfg).await);
+            });
+        }
+    });
+    page(ui).on_grade({
+        let weak = ui.as_weak();
+        let state = state.clone();
+        move |only_new| {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
             pull_form(&ui, &mut app);
@@ -780,6 +842,11 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                 for sheet in &a.sheets {
                     // 已有人工改分 / 确认记录的题目原样保留（口径由 grade_exam_sheet 保证）。
                     let existing = a.results.iter().find(|r| r.exam_no == sheet.exam_no && r.name == sheet.name);
+                    if let Some(old) = existing.filter(|_| only_new) {
+                        pending += pending_of(old);
+                        results.push(old.clone());
+                        continue;
+                    }
                     let out = exam::grade_exam_sheet(sheet, &a.exam, &exam::GradeSheetOptions { ai_grades: None, existing, now: None });
                     pending += out.pending.len();
                     results.push(out.result);
@@ -795,6 +862,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
             app.exam.msg = Some((true, format!("判分完成：{students} 名学生；主观题待人工给分 {pending} 题次")));
             app.log(LogLevel::Ok, format!("阅卷任务判分：{students} 份，待人工给分 {pending} 题次"));
             page(&ui).set_draft_q(-1);
+            autosave(&mut app);
             refresh(&ui, &app);
         }
     });
@@ -820,6 +888,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
             let p = page(&ui);
+            pull_form(&ui, &mut app);
             let Some((ri, question_id)) = locate_detail(&app, row) else { return };
             let key = (result_key(&app.exam.editing.as_ref().expect("有编辑中的任务").results[ri]), question_id.clone());
             // 上次没保存成功的草稿优先，方便改一改再存；否则带出当前分数。
@@ -840,6 +909,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
             let p = page(&ui);
+            pull_form(&ui, &mut app);
             let Some((ri, question_id)) = locate_detail(&app, row) else { return };
             let key = (app.exam.selected_result.clone().unwrap_or_default(), question_id.clone());
             let draft = p.get_score_draft().to_string();
@@ -867,6 +937,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                     app.exam.score_drafts.remove(&key);
                     p.set_draft_q(-1);
                     app.exam.msg = Some((true, format!("已更新 {} 的 {question_id} 题；要点「保存任务」才会写入磁盘。", name.unwrap_or_default())));
+                    autosave(&mut app);
                 }
                 exam::ManualOutcome::Err { error } => fail(&ui, &mut app, format!("改分失败：{error}")),
             }
@@ -881,6 +952,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
             let p = page(&ui);
+            pull_form(&ui, &mut app);
             let Some((ri, question_id)) = locate_detail(&app, row) else { return };
             let outcome = match app.exam.editing.as_ref() {
                 Some(a) => exam::confirm_detail(&a.results[ri], &a.exam, &question_id, &exam::ManualScoreOptions::default()),
@@ -897,6 +969,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                     app.exam.score_drafts.remove(&(selected, question_id.clone()));
                     p.set_draft_q(-1);
                     app.exam.msg = Some((true, format!("已确认 {} 的 {question_id} 题分数无误；要点「保存任务」才会写入磁盘。", name.unwrap_or_default())));
+                    autosave(&mut app);
                 }
                 exam::ManualOutcome::Err { error } => fail(&ui, &mut app, format!("确认失败：{error}")),
             }
@@ -949,6 +1022,39 @@ pub fn enter(ui: &AppWin, app: &mut GradingApp) {
 
 pub fn tick(ui: &AppWin, app: &mut GradingApp) {
     let on = ui.get_page() == 2;
+    if let Some(rx) = &app.exam.ai_rx {
+        match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            out => {
+                app.exam.ai_rx = None;
+                page(ui).set_ai_busy(false);
+                if on {
+                    pull_form(ui, app);
+                }
+                if let Ok((mut archive, usage, n)) = out {
+                    app.db.usage_totals.add(&usage);
+                    if app.exam.editing.as_ref().is_some_and(|a| a.exam.id == archive.exam.id && a.updated_at == archive.updated_at) {
+                        let left: usize = archive.results.iter().map(pending_of).sum();
+                        touch(&mut archive);
+                        app.exam.editing = Some(archive);
+                        app.exam.msg = Some((
+                            n > 0,
+                            format!("AI 已评分 {n} 题次，剩余 {left} 题次待评。空答案、缺评分依据或请求失败的题目保留待评。"),
+                        ));
+                        autosave(app);
+                    } else {
+                        app.persist();
+                        notice(ui, "批改期间任务已切换或修改，未覆盖现有成绩", true);
+                    }
+                } else {
+                    notice(ui, "AI 批改中断，原成绩已保留", true);
+                }
+                if on {
+                    refresh(ui, app);
+                }
+            }
+        }
+    }
     let was = ON_PAGE.with(|cell| cell.replace(on));
     if on || !was {
         return;
@@ -962,4 +1068,69 @@ pub fn tick(ui: &AppWin, app: &mut GradingApp) {
         app.log(LogLevel::Warn, text.clone());
         notice(ui, text, true);
     }
+}
+
+fn autosave(app: &mut GradingApp) {
+    let Some(archive) = app.exam.editing.clone() else { return };
+    let mut msg = app.exam.msg.clone().unwrap_or((true, String::new()));
+    msg.1 = msg.1.replace("；要点「保存任务」才会写入磁盘。", "");
+    msg.1.push_str(" · 任务已保存");
+    if save_archive(app, archive, &msg.1) {
+        DIRTY.set(false);
+        app.exam.msg = Some(msg);
+        SWITCH_ARM.with_borrow_mut(|a| *a = None);
+    }
+}
+
+async fn grade_pending(mut a: ExamArchive, cfg: AIConfig) -> (ExamArchive, TokenUsage, usize) {
+    let mut usage = TokenUsage::default();
+    let mut count = 0;
+    for r in &mut a.results {
+        let Some(sheet) = a.sheets.iter().find(|s| s.id == r.submission_id && s.exam_no == r.exam_no) else { continue };
+        let mut grades = HashMap::new();
+        for d in r.details.iter().filter(|d| d.pending == Some(true)) {
+            let Some(q) = a.exam.questions.iter().find(|q| q.question_id == d.question_id && !exam::is_objective_type(q.kind)) else {
+                continue;
+            };
+            let Some(answer) = sheet.answers.get(&q.question_id).filter(|a| !a.trim().is_empty()) else { continue };
+            let question = AutoGradeQuestion {
+                stem: q.stem.clone().or_else(|| q.label.clone()).unwrap_or_else(|| q.question_id.clone()),
+                full_score: q.full_score,
+                reference_answer: q.reference_answer.clone().unwrap_or_default(),
+                scoring_points: q.scoring_points.clone().unwrap_or_default(),
+                subject: non_empty(&a.exam.subject),
+            };
+            if question.reference_answer.trim().is_empty() && question.scoring_points.is_empty() {
+                continue;
+            }
+            let response = crate::services::ai::grade_question(&cfg, &question, answer, &[]).await;
+            usage.add(&response.usage);
+            if let Some(g) = response.grade.filter(|g| response.ok && g.ungradable != Some(true)) {
+                grades.insert(q.question_id.clone(), g);
+            }
+        }
+        if !grades.is_empty() {
+            let next = exam::fill_pending(sheet, &a.exam, r, &grades);
+            count += pending_of(r) - pending_of(&next);
+            *r = next;
+        }
+    }
+    (a, usage, count)
+}
+
+// 由 src/shared/biology-yongzhou2024.ts 的 buildYongzhou2024BioExam(0) 导出。
+fn biology_preset() -> ExamArchive {
+    let mut exam: ExamDefinition = serde_json::from_str(include_str!("../../../assets/yongzhou-bio.json")).expect("内置试卷结构错误");
+    let now = now_ms();
+    exam.created_at = now;
+    exam.updated_at = now;
+    ExamArchive { version: 1, exam, updated_at: now, ..Default::default() }
+}
+#[test]
+fn preset_matches_original() {
+    let a = biology_preset();
+    assert!(exam::validate_archive(&a).is_empty());
+    assert_eq!(a.exam.questions.len(), 38);
+    assert_eq!(exam::sum_question_full_score(&a.exam.questions), 100.);
+    assert_eq!(a.exam.questions[12].partial_score, Some(2.));
 }

@@ -44,19 +44,22 @@ fn fingerprint(app: &GradingApp) -> String {
         s.grade_result.as_ref().map(|r| (&r.graded_at, r.total_score, r.max_score)),
         s.zoom,
     );
+    let _ = write!(
+        f,
+        "{}|{}|{}|{}|{:?}",
+        s.current,
+        s.pages.len(),
+        s.batch,
+        s.importing.is_some(),
+        s.grade_result.as_ref().map(|g| &g.questions)
+    );
     for r in &s.regions {
         let _ = write!(f, "{},{},{:?},{},{},{},{:?}|", r.question_no, r.title, r.kind, r.full_score, r.standard_answer, r.option_count, r.rect);
     }
     f
 }
 
-/// 这道题没有拿到有效分数（未配置标准答案、未配置 AI、AI 调用失败）。
-/// 这类题记 0 分只是为了合计方便，界面上必须写明「未评分」，不能当成学生的 0 分。
-fn needs_review(q: &QuestionGradeResult) -> bool {
-    q.confidence <= 0.0
-        && q.awarded_score <= 0.0
-        && (q.comment.contains("未评分") || q.comment.contains("拒绝判分"))
-}
+use crate::services::sheets::{self, pending as needs_review};
 
 /// 题区对应的批改结果：优先按「题号 + 位置」匹配，避免题号重复时串题。
 fn find_grade<'a>(res: &'a SheetGradeResult, r: &SheetRegionUi) -> Option<&'a QuestionGradeResult> {
@@ -95,7 +98,8 @@ fn to_item(r: &SheetRegionUi, g: Option<&QuestionGradeResult>) -> generated::She
         it.badge = "未评".into();
     } else {
         it.awarded_text = fmt_num(g.awarded_score).into();
-        it.conf_text = format!("置信度 {:.0}%", (g.confidence * 100.0).clamp(0.0, 999.0)).into();
+        it.conf_text =
+            if g.manual { "已复核".into() } else { format!("置信度 {:.0}%", (g.confidence * 100.0).clamp(0.0, 999.0)).into() };
         it.full = (g.awarded_score - g.full_score).abs() < 1e-9;
         it.badge = format!("{}/{}", fmt_num(g.awarded_score), fmt_num(g.full_score)).into();
     }
@@ -151,6 +155,9 @@ fn parse_number(raw: &str) -> Option<f64> {
 /// - 参数确实变了，就清掉旧的批改结果，避免界面继续显示与当前模板对不上的分数；
 /// - `strict`（点「批改当前试卷」）时，不合法的满分与选项数直接报错并中止。
 fn pull_edit(ui: &AppWin, app: &mut GradingApp, strict: bool) -> Result<(), String> {
+    if busy(&app.sheet) || page(ui).get_locked() {
+        return Ok(());
+    }
     let p = page(ui);
     let Some(sel) = app.sheet.selected else { return Ok(()) };
     if sel >= app.sheet.regions.len() {
@@ -204,8 +211,7 @@ fn pull_edit(ui: &AppWin, app: &mut GradingApp, strict: bool) -> Result<(), Stri
         }
     }
     if changed {
-        app.sheet.grade_result = None;
-        app.sheet.objective_partial.clear();
+        invalidate(&mut app.sheet);
     }
     if strict {
         if full.is_none() {
@@ -244,7 +250,17 @@ fn sync(ui: &AppWin, app: &GradingApp) {
             .unwrap_or_else(|| "试卷：未导入".to_string())
             .into(),
     );
-    p.set_busy(s.ai_busy);
+    if p.get_current() != s.current as i32 || p.get_selected() != s.selected.map_or(-1, |i| i as i32) {
+        p.set_score("".into());
+    }
+    p.set_locked(s.grade_result.is_some() || s.pages.iter().any(|p| p.grade.is_some()));
+    p.set_selected(s.selected.map_or(-1, |i| i as i32));
+    p.set_busy(busy(s));
+    p.set_batch(s.batch);
+    p.set_importing(s.importing.is_some());
+    p.set_page_count(s.pages.len() as i32);
+    p.set_current(s.current as i32);
+    p.set_progress(progress(s).into());
     p.set_draw_mode(s.draw_mode);
     p.set_draw_label(if s.draw_mode { "✓ 完成框选" } else { "框选题区" }.into());
     p.set_has_result(s.grade_result.is_some());
@@ -253,9 +269,9 @@ fn sync(ui: &AppWin, app: &GradingApp) {
     p.set_count_text(format!("共 {} 道题", s.regions.len()).into());
     p.set_empty_hint(
         if img.is_some() {
-            "还没有题区。上方按钮显示「✓ 完成框选」时正处于框选模式，在左侧图片的空白处按下并拖动即可框出题目区域。"
+            "在图片上拖出题区，拖动框内移动，拖动右下角调整大小。"
         } else {
-            "导入答题卡图片后，在左侧图片的空白处按下并拖动即可框出题目区域。"
+            "导入答卷后，拖动框选题区。在这里填写答案或评分要点。"
         }
         .into(),
     );
@@ -302,27 +318,274 @@ fn subjective_and_ai(app: &GradingApp) -> (usize, bool) {
     (subjective, ai_ready)
 }
 
-pub fn bind(ui: &AppWin, state: &SharedState) {
-    let p = page(ui);
+use logic::SheetState;
 
+fn busy(s: &SheetState) -> bool {
+    s.ai_busy || s.batch || s.importing.is_some()
+}
+
+fn invalidate(s: &mut SheetState) {
+    s.grade_result = None;
+    s.objective_partial.clear();
+    for page in &mut s.pages {
+        page.grade = None;
+    }
+}
+
+fn adjust(mut r: NormalizedRect, x: f64, y: f64, to_x: f64, to_y: f64) -> NormalizedRect {
+    if x >= r.x + r.width * 0.8 && y >= r.y + r.height * 0.8 {
+        r.width = (to_x - r.x).max(0.02).min(1. - r.x);
+        r.height = (to_y - r.y).max(0.02).min(1. - r.y);
+    } else {
+        r.x = (r.x + to_x - x).max(0.).min(1. - r.width);
+        r.y = (r.y + to_y - y).max(0.).min(1. - r.height);
+    }
+    r
+}
+
+fn result(s: &SheetState, i: usize) -> Option<&SheetGradeResult> {
+    if s.current == i {
+        s.grade_result.as_ref()
+    } else {
+        s.pages.get(i)?.grade.as_ref()
+    }
+}
+
+fn progress(s: &SheetState) -> String {
+    let done = (0..s.pages.len()).filter(|&i| result(s, i).is_some_and(|g| !g.questions.iter().any(needs_review))).count();
+    let mut text = format!("已评完 {done} / {} 份", s.pages.len());
+    if let Some(i) = s.selected {
+        let mut count = 0;
+        let mut total = 0.;
+        for q in (0..s.pages.len()).filter_map(|p| result(s, p)?.questions.get(i)).filter(|q| !needs_review(q)) {
+            total += q.awarded_score;
+            count += 1;
+        }
+        if count > 0 {
+            text += &format!("    本题平均 {} 分（{} 份）", fmt_num(total / count as f64), count);
+        }
+    }
+    text
+}
+
+fn show(app: &mut GradingApp, index: usize) -> anyhow::Result<()> {
+    let s = &mut app.sheet;
+    let page = s.pages.get(index).ok_or_else(|| anyhow::anyhow!("找不到这份答卷"))?;
+    let image = image::load_from_memory(&page.bytes)?.into_rgba8();
+    let name = page.name.clone();
+    s.pages[s.current].grade = s.grade_result.take();
+    s.current = index;
+    SYNCED_IMG.with_borrow_mut(|c| *c = None);
+    SYNCED.with_borrow_mut(String::clear);
+    logic::show_image(app, name, image);
+    app.sheet.grade_result = app.sheet.pages[index].grade.take();
+    app.sheet.msg = None;
+    Ok(())
+}
+
+fn poll_import(app: &mut GradingApp) {
+    let Some(rx) = &app.sheet.importing else { return };
+    let out = match rx.try_recv() {
+        Ok(v) => v,
+        Err(std::sync::mpsc::TryRecvError::Empty) => return,
+        Err(_) => Err("导入线程中断".into()),
+    };
+    app.sheet.importing = None;
+    match out {
+        Err(e) => app.sheet.msg = Some((false, e)),
+        Ok(pages) => {
+            let start = app.sheet.pages.len();
+            app.sheet.pages.extend(pages);
+            if let Err(e) = show(app, start) {
+                app.sheet.pages.truncate(start);
+                app.sheet.msg = Some((false, e.to_string()));
+            }
+        }
+    }
+}
+
+fn advance_batch(app: &mut GradingApp) {
+    let next = (0..app.sheet.pages.len()).find(|&i| result(&app.sheet, i).is_none());
+    if let Some(i) = next {
+        if let Err(e) = show(app, i) {
+            app.sheet.batch = false;
+            app.sheet.msg = Some((false, e.to_string()));
+            return;
+        }
+        logic::start_grade(app);
+        if !app.sheet.ai_busy && app.sheet.grade_result.is_none() {
+            app.sheet.batch = false;
+        }
+    } else {
+        app.sheet.batch = false;
+        app.sheet.msg = Some((true, "批量批改结束，可用「下一份待评」定位缺分项。".into()));
+    }
+}
+
+fn template(bytes: &[u8]) -> anyhow::Result<Vec<SheetRegionUi>> {
+    let regions: Vec<SheetRegionUi> = serde_json::from_slice(bytes)?;
+    anyhow::ensure!(!regions.is_empty(), "模板中没有题区");
+    for (i, r) in regions.iter().enumerate() {
+        let b = r.rect;
+        anyhow::ensure!(
+            !r.id.is_empty()
+                && !r.question_no.trim().is_empty()
+                && !regions[..i].iter().any(|prev| prev.id == r.id || prev.question_no == r.question_no)
+                && (0.0..=999.).contains(&r.full_score)
+                && (2..=8).contains(&r.option_count)
+                && b.x >= 0.
+                && b.y >= 0.
+                && b.width > 0.
+                && b.height > 0.
+                && b.x + b.width <= 1.000001
+                && b.y + b.height <= 1.000001,
+            "模板第 {} 项题号、参数或位置无效",
+            i + 1
+        );
+    }
+    Ok(regions)
+}
+
+fn bind_batch(ui: &AppWin, state: &SharedState) {
+    let p = page(ui);
     p.on_import_image({
-        let weak = ui.as_weak();
         let state = state.clone();
+        let weak = ui.as_weak();
         move || {
-            // 对话框打开期间不占用状态锁，定时器回调照常运行。
-            let Some(path) = rfd::FileDialog::new().add_filter("答题卡图片", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file() else {
+            let Some(paths) = rfd::FileDialog::new().add_filter("答卷", &["png", "jpg", "jpeg", "webp", "bmp", "pdf"]).pick_files()
+            else {
                 return;
             };
             let Some(ui) = weak.upgrade() else { return };
             let mut app = state.borrow_mut();
-            if app.sheet.ai_busy {
+            if busy(&app.sheet) {
                 return;
             }
-            logic::load_image(&mut app, &path);
-            drop(app);
-            sync(&ui, &state.borrow());
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.sheet.importing = Some(rx);
+            app.sheet.msg = None;
+            std::thread::spawn(move || {
+                let _ = tx.send(sheets::load(&paths).map_err(|e| format!("导入失败：{e}")));
+            });
+            sync(&ui, &app);
         }
     });
+    p.on_action({
+        let state = state.clone();
+        let weak = ui.as_weak();
+        move |action| {
+            let Some(ui) = weak.upgrade() else { return };
+            let path = match action.as_str() {
+                "save" => rfd::FileDialog::new().add_filter("题区模板", &["json"]).set_file_name("题区模板.json").save_file(),
+                "load" => rfd::FileDialog::new().add_filter("题区模板", &["json"]).pick_file(),
+                "ink" => rfd::FileDialog::new().add_filter("批注图片", &["png"]).set_file_name("批改.png").save_file(),
+                _ => None,
+            };
+            if matches!(action.as_str(), "save" | "load" | "ink") && path.is_none() {
+                return;
+            }
+            let mut app = state.borrow_mut();
+            if action == "stop" {
+                app.sheet.batch = false;
+                sync(&ui, &app);
+                return;
+            }
+            if busy(&app.sheet) {
+                return;
+            }
+            let outcome = (|| -> anyhow::Result<()> {
+                pull_edit(&ui, &mut app, true).map_err(anyhow::Error::msg)?;
+                let s = &mut app.sheet;
+                match action.as_str() {
+                    "save" => {
+                        let bytes = serde_json::to_vec_pretty(&s.regions)?;
+                        template(&bytes)?;
+                        std::fs::write(path.unwrap(), bytes)?;
+                        s.msg = Some((true, "题区模板已保存".into()));
+                    }
+                    "load" => {
+                        let regions = template(&std::fs::read(path.unwrap())?)?;
+                        if regions != s.regions {
+                            invalidate(s);
+                        }
+                        s.regions = regions;
+                        s.selected = Some(0);
+                        fill_edit(&ui, &app);
+                    }
+                    "ink" => {
+                        let img = s.image.as_ref().unwrap();
+                        let g = s.grade_result.as_ref().ok_or_else(|| anyhow::anyhow!("请先批改"))?;
+                        sheets::annotate(img.rgba.clone(), img.width as u32, img.height as u32, g)?
+                            .save_with_format(path.unwrap(), image::ImageFormat::Png)?;
+                        s.msg = Some((true, "批注图已导出".into()));
+                    }
+                    "correct" => {
+                        let i = s.selected.ok_or_else(|| anyhow::anyhow!("请先选题"))?;
+                        let score = parse_number(page(&ui).get_score().as_str()).ok_or_else(|| anyhow::anyhow!("请输入有效分数"))?;
+                        sheets::correct(s.grade_result.as_mut().ok_or_else(|| anyhow::anyhow!("请先批改"))?, i, score)?;
+                        page(&ui).set_score("".into());
+                        s.msg = Some((true, format!("第 {} 题已改为 {score} 分", s.regions[i].question_no)));
+                    }
+                    "batch" => {
+                        s.batch = true;
+                        advance_batch(&mut app);
+                    }
+                    "unlock" => {
+                        invalidate(s);
+                        s.msg = None;
+                    }
+                    "reset" => {
+                        s.pages.clear();
+                        s.current = 0;
+                        s.image = None;
+                        s.grade_result = None;
+                        s.msg = None;
+                        s.selected = None;
+                        s.zoom = 1.;
+                    }
+                    _ => {
+                        let n = s.pages.len();
+                        let i = match action.as_str() {
+                            "prev" => s.current.saturating_sub(1),
+                            "next" => s.current + 1,
+                            _ => {
+                                let mut target = None;
+                                for k in 1..=n {
+                                    let i = (s.current + k) % n;
+                                    if let Some(g) = result(s, i) {
+                                        if let Some(q) = g.questions.iter().position(needs_review) {
+                                            target = Some((i, Some(q)));
+                                            break;
+                                        }
+                                    } else {
+                                        target = Some((i, None));
+                                        break;
+                                    }
+                                }
+                                let (i, q) = target.ok_or_else(|| anyhow::anyhow!("没有待评答卷"))?;
+                                if q.is_some() {
+                                    s.selected = q;
+                                }
+                                i
+                            }
+                        };
+                        show(&mut app, i)?;
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(e) = outcome {
+                app.sheet.msg = Some((false, e.to_string()));
+            }
+            sync(&ui, &app);
+        }
+    });
+}
+
+pub fn bind(ui: &AppWin, state: &SharedState) {
+    let p = page(ui);
+
+    bind_batch(ui, state);
 
     p.on_toggle_draw({
         let weak = ui.as_weak();
@@ -449,7 +712,21 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
             let mut app = state.borrow_mut();
             let (x1, y1, x2, y2) = (x1 as f64, y1 as f64, x2 as f64, y2 as f64);
             let on_region = app.sheet.regions.iter().any(|r| core_sheet::is_point_in_rect(x1, y1, r.rect));
-            if on_region || !app.sheet.draw_mode {
+            if busy(&app.sheet) || page(&ui).get_locked() || !app.sheet.draw_mode {
+                return;
+            }
+            if on_region {
+                if let Some(i) = app.sheet.selected {
+                    let r = app.sheet.regions[i].rect;
+                    if (x2 - x1).abs() + (y2 - y1).abs() > 0.002 {
+                        app.sheet.regions[i].rect = adjust(r, x1, y1, x2, y2);
+                        if app.sheet.regions[i].rect != r {
+                            invalidate(&mut app.sheet);
+                        }
+                    }
+                }
+                drop(app);
+                sync(&ui, &state.borrow());
                 return;
             }
             let rect = core_sheet::sanitize_normalized_rect(NormalizedRect {
@@ -459,7 +736,10 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                 height: (y2 - y1).abs(),
             });
             if rect.width > 0.02 && rect.height > 0.02 {
-                let n = app.sheet.regions.len() + 1;
+                let mut n = app.sheet.regions.len() + 1;
+                while app.sheet.regions.iter().any(|r| r.question_no == n.to_string()) {
+                    n += 1;
+                }
                 app.sheet.regions.push(SheetRegionUi {
                     id: format!("r-{}", &uuid::Uuid::new_v4().to_string()[..8]),
                     question_no: n.to_string(),
@@ -472,8 +752,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                     rubric: String::new(),
                 });
                 app.sheet.selected = Some(app.sheet.regions.len() - 1);
-                app.sheet.grade_result = None;
-                app.sheet.objective_partial.clear();
+                invalidate(&mut app.sheet);
                 app.sheet.msg = Some((true, format!("已框出第 {n} 题的题区，请在右侧设置题型、满分与标准答案。")));
                 app.log(LogLevel::Info, format!("答题卡：新增题区 第{n}题"));
                 drop(app);
@@ -508,8 +787,7 @@ pub fn bind(ui: &AppWin, state: &SharedState) {
                 if let Some(r) = app.sheet.regions.get(sel) {
                     let no = r.question_no.clone();
                     app.sheet.regions.remove(sel);
-                    app.sheet.grade_result = None;
-                    app.sheet.objective_partial.clear();
+                    invalidate(&mut app.sheet);
                     app.sheet.msg = Some((true, format!("已删除第 {no} 题的题区。")));
                     app.log(LogLevel::Info, format!("答题卡：删除题区 第{no}题"));
                 }
@@ -542,6 +820,7 @@ pub fn enter(ui: &AppWin, app: &mut GradingApp) {
 
 pub fn tick(ui: &AppWin, app: &mut GradingApp) {
     // 取回主观题的 AI 评分结果。页面不可见时也要取，否则状态会停在「批改中」。
+    poll_import(app);
     let was_busy = app.sheet.ai_busy;
     logic::poll(app);
     if was_busy && !app.sheet.ai_busy {
@@ -559,11 +838,16 @@ pub fn tick(ui: &AppWin, app: &mut GradingApp) {
             }
         }
     }
+    if app.sheet.batch && !app.sheet.ai_busy {
+        advance_batch(app);
+    }
     if ui.get_page() != 0 {
         return;
     }
     // 页面可见时把输入框里的内容写回状态；读输入框不会打断正在进行的输入。
-    let _ = pull_edit(ui, app, false);
+    if !busy(&app.sheet) {
+        let _ = pull_edit(ui, app, false);
+    }
     sync(ui, app);
 }
 
@@ -675,5 +959,185 @@ mod tests {
         // 两个题区题号相同：各自对回自己位置上的结果，而不是都取第一个。
         assert_eq!(find_grade(&res, &a).map(|q| q.awarded_score), Some(5.0));
         assert_eq!(find_grade(&res, &b).map(|q| q.awarded_score), Some(0.0));
+    }
+}
+
+#[cfg(test)]
+mod interaction {
+    use super::super::single::test_support as hs;
+    use super::*;
+    use std::rc::Rc;
+    #[test]
+    fn slint_eight_panels_and_sheet_callbacks() {
+        hs::install();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let app = GradingApp::new_with(eframe::egui::Context::default(), dir.clone(), crate::services::store::StoreSource::Explicit);
+        let state = Rc::new(RefCell::new(app));
+        let ui = AppWin::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1280, 860));
+        ui.show().unwrap();
+        bind(&ui, &state);
+        super::super::browser::bind(&ui, &state);
+        super::super::exam::bind(&ui, &state);
+        let render = |name: &str| {
+            let pic = ui.window().take_snapshot().unwrap();
+            assert!(pic.as_slice().iter().any(|p| p.r.abs_diff(pic.as_slice()[0].r) > 60));
+            if let Some(folder) = std::env::var_os("STARPAPER_TEST_SHOTS") {
+                let path = std::path::PathBuf::from(folder);
+                std::fs::create_dir_all(&path).unwrap();
+                image::save_buffer(
+                    path.join(format!("{name}.png")),
+                    pic.as_bytes(),
+                    pic.width(),
+                    pic.height(),
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        };
+        for p in super::super::ALL.iter().rev() {
+            ui.set_page(p.index);
+            (p.enter)(&ui, &mut state.borrow_mut());
+            (p.tick)(&ui, &mut state.borrow_mut());
+            render(&format!("page{}", p.index));
+        }
+        ui.set_page(3);
+        ui.set_compact(true);
+        ui.window().set_size(slint::PhysicalSize::new(524, 102));
+        render("compact");
+        ui.set_compact(false);
+        ui.window().set_size(slint::PhysicalSize::new(1280, 860));
+        ui.set_page(2);
+        let exam = generated::ExamPage::get(&ui);
+        exam.invoke_preset();
+        assert!(exam.get_has_open());
+        exam.set_e_title("本班试卷".into());
+        exam.invoke_preset();
+        exam.invoke_preset();
+        assert_eq!(exam.get_e_title().as_str(), "本班试卷");
+        exam.set_new_name("学生甲".into());
+        exam.set_new_exam_no("301".into());
+        exam.set_new_answers("1=B".into());
+        exam.invoke_add_sheet();
+        exam.invoke_grade(false);
+        let (from_disk, _) = crate::services::store::load_db(&dir);
+        let saved = from_disk.exams.values().next().unwrap();
+        assert_eq!(saved.results.len(), 1);
+        assert_eq!(saved.results[0].total, 2.);
+        assert_eq!(saved.exam.title, "本班试卷");
+        exam.invoke_new_exam();
+        exam.set_new_name("学生乙".into());
+        exam.set_new_exam_no("302".into());
+        exam.set_new_answers("1=自变量".into());
+        exam.invoke_add_sheet();
+        state.borrow_mut().exam.editing.as_mut().unwrap().exam.questions[0].reference_answer = Some("自变量".into());
+        exam.invoke_grade(false);
+        let rt = state.borrow().rt.handle().clone();
+        let answer = serde_json::json!({"score":7,"confidence":0.96,"comment":"有依据"});
+        let (cfg, _mock) = rt.block_on(crate::services::ai::tests::mock_grades(vec![answer]));
+        state.borrow_mut().db.settings.ai = cfg;
+        exam.invoke_grade_ai();
+        for _ in 0..200 {
+            super::super::exam::tick(&ui, &mut state.borrow_mut());
+            if !exam.get_ai_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!exam.get_ai_busy());
+        assert!(exam.get_has_ai_scores());
+        exam.set_new_name("学生丙".into());
+        exam.set_new_exam_no("303".into());
+        exam.set_new_answers("1=作答".into());
+        exam.invoke_add_sheet();
+        exam.invoke_grade(true);
+        let (saved, _) = crate::services::store::load_db(&dir);
+        let results = &saved.exams.values().find(|a| a.sheets.len() == 2).unwrap().results;
+        assert_eq!(results[0].total, 7.);
+        assert_eq!(results[1].details[0].pending, Some(true));
+        ui.set_notice("".into());
+        ui.set_page(0);
+        let p = page(&ui);
+        let mut data = std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_pixel(400, 600, image::Rgba([255; 4])).write_to(&mut data, image::ImageFormat::Png).unwrap();
+        for _ in 0..2 {
+            state.borrow_mut().sheet.pages.push(sheets::Scan {
+                name: "同名.png".to_string(),
+                bytes: data.get_ref().clone(),
+                grade: None,
+            });
+        }
+        show(&mut state.borrow_mut(), 0).unwrap();
+        sync(&ui, &state.borrow());
+        p.invoke_canvas_press(0.1, 0.1);
+        p.invoke_canvas_release(0.1, 0.1, 0.5, 0.2);
+        assert_eq!(p.get_selected(), 0);
+        assert_eq!(p.get_e_no().as_str(), "1");
+        p.set_e_answer("A".into());
+        tick(&ui, &mut state.borrow_mut());
+        render("selected");
+        let bytes = serde_json::to_vec(&state.borrow().sheet.regions).unwrap();
+        assert!(template(&bytes).unwrap() == state.borrow().sheet.regions);
+        assert!(template(b"[]").is_err());
+        p.invoke_canvas_press(0.2, 0.12);
+        p.invoke_canvas_release(0.2, 0.12, 0.25, 0.17);
+        assert!(state.borrow().sheet.regions[0].rect.x > 0.14);
+        p.invoke_canvas_press(0.54, 0.24);
+        p.invoke_canvas_release(0.54, 0.24, 0.9, 0.4);
+        assert!(state.borrow().sheet.regions[0].rect.width > 0.7);
+        p.invoke_grade();
+        p.set_score("3.5".into());
+        p.invoke_action("correct".into());
+        p.invoke_grade();
+        assert_eq!(state.borrow().sheet.grade_result.as_ref().unwrap().total_score, 3.5);
+        p.invoke_action("pending".into());
+        assert_eq!(p.get_current(), 1);
+        assert!(!p.get_has_result());
+        p.invoke_action("batch".into());
+        tick(&ui, &mut state.borrow_mut());
+        assert!(p.get_has_result());
+        p.invoke_action("prev".into());
+        assert_eq!(state.borrow().sheet.grade_result.as_ref().unwrap().total_score, 3.5);
+        ui.set_theme_dark(true);
+        render("marked");
+        p.invoke_action("unlock".into());
+        assert!(!p.get_locked());
+        p.invoke_action("reset".into());
+        assert!(!p.get_has_image());
+        // 同名图片分别保留，重复运行同一图片仅更新一份。模型漏题必须保留待评。
+        use crate::ui::panels::paper;
+        use base64::Engine;
+        let vision = serde_json::json!({"name":"同名","answers":[{"index":"第1题","text":"B"},{"index":1,"text":"A"}]});
+        let (cfg, _vision) = rt.block_on(crate::services::ai::tests::mock_grades(vec![vision.clone(), vision.clone(), vision]));
+        let mut app = state.borrow_mut();
+        app.db.settings.ai = cfg;
+        app.paper.questions[0].reference_answer = "B".into();
+        let url = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../../assets/icon.png"))
+        );
+        for id in ["source1", "source2"] {
+            app.paper.images.push(("同名.png".into(), url.clone(), id.into()));
+        }
+        for first in [true, false] {
+            paper::start_batch(&mut app, first);
+            for _ in 0..200 {
+                paper::poll(&mut app);
+                if !app.paper.batch_busy {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(!app.paper.batch_busy);
+            assert_eq!(app.paper.results.len(), if first { 1 } else { 2 }, "{:?}", app.paper.batch_log);
+        }
+        assert!(app.paper.results.iter().all(|r| r.total == 5. && r.details[1].pending == Some(true)));
+        assert!(app.paper.batch_log.iter().any(|l| l.contains("分别保留")));
+        drop(app);
+        ui.hide().unwrap();
+        drop(state);
+        if dir.exists() {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }

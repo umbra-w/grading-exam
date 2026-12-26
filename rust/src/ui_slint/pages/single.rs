@@ -551,7 +551,7 @@ mod tests {
     use crate::services::store::StoreSource;
 
     const ACCENT: [u8; 3] = [0x35, 0x54, 0xC9];
-    const TEXT: [u8; 3] = [0x22, 0x25, 0x2B];
+    const TEXT: [u8; 3] = [0x1D, 0x29, 0x43];
     const SUCCESS_SOFT: [u8; 3] = [0xE3, 0xF4, 0xEC];
     const WARNING_SOFT: [u8; 3] = [0xFA, 0xEF, 0xD9];
     const DANGER: [u8; 3] = [0xC0, 0x39, 0x2B];
@@ -589,7 +589,7 @@ mod tests {
         // ① 刚进页面：没有结果，显示提示块。
         enter(&ui, &mut app);
         let empty = hs::render(&ui, "single-empty-headless");
-        assert!(hs::count_near(&empty, [0xFA, 0xF9, 0xF6], 3) > 10_000, "没有结果时的提示块没有画出来");
+        assert!(hs::count_near(&empty, [0xF7, 0xF8, 0xFC], 3) > 10_000, "没有结果时的提示块没有画出来");
         assert_nothing_clipped_at_right(&empty);
 
         // ② 客观题本地比对（与界面上的「本地比对」按钮走同一个函数）。

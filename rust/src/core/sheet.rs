@@ -563,6 +563,8 @@ pub enum GradeStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionGradeResult {
+    #[serde(default)]
+    pub manual:bool,
     pub question_no: String,
     #[serde(rename = "type")]
     pub kind: SheetQuestionType,
@@ -643,6 +645,7 @@ pub fn grade_objective_region(region: &SheetRegion, omr: &OmrResult) -> Question
 
     if standard.is_empty() {
         return QuestionGradeResult {
+            manual:false,
             question_no: region.question_no.clone(),
             kind: SheetQuestionType::Objective,
             full_score: region.full_score,
@@ -665,6 +668,7 @@ pub fn grade_objective_region(region: &SheetRegion, omr: &OmrResult) -> Question
     };
 
     QuestionGradeResult {
+        manual:false,
         question_no: region.question_no.clone(),
         kind: SheetQuestionType::Objective,
         full_score: region.full_score,
@@ -734,6 +738,7 @@ pub fn grade_subjective_region(
     };
 
     QuestionGradeResult {
+        manual:false,
         question_no: region.question_no.clone(),
         kind: SheetQuestionType::Subjective,
         full_score: region.full_score,
@@ -753,6 +758,7 @@ pub fn grade_subjective_region(
 /// 主观题 AI 调用异常时的兜底结果：不造分，记 0 分 + 待人工复核。
 pub fn failed_subjective_region(region: &SheetRegion) -> QuestionGradeResult {
     QuestionGradeResult {
+        manual:false,
         question_no: region.question_no.clone(),
         kind: SheetQuestionType::Subjective,
         full_score: region.full_score,
@@ -2197,6 +2203,7 @@ mod tests {
             graded_at: "2026-10-26T17:00:00Z".to_string(),
             questions: vec![
                 QuestionGradeResult {
+                    manual:false,
                     question_no: "1".to_string(),
                     kind: SheetQuestionType::Objective,
                     full_score: 5.0,
@@ -2213,6 +2220,7 @@ mod tests {
                     },
                 },
                 QuestionGradeResult {
+                    manual:false,
                     question_no: "2".to_string(),
                     kind: SheetQuestionType::Objective,
                     full_score: 5.0,
@@ -2229,6 +2237,7 @@ mod tests {
                     },
                 },
                 QuestionGradeResult {
+                    manual:false,
                     question_no: "3".to_string(),
                     kind: SheetQuestionType::Subjective,
                     full_score: 10.0,

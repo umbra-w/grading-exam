@@ -132,10 +132,7 @@ pub fn save_db(db: &PersistedDb, dir: &Path) -> Result<(), String> {
     let tmp = dir.join(format!("starpaper.json.tmp-{}", std::process::id()));
     let text = serde_json::to_string_pretty(db).map_err(|e| format!("序列化配置失败：{e}"))?;
     std::fs::write(&tmp, text).map_err(|e| format!("写入配置失败：{e}"))?;
-    // Windows 上 rename 目标已存在会失败：先删旧文件再改名。
-    if path.exists() {
-        let _ = std::fs::remove_file(&path);
-    }
+    // 同目录直接替换，失败时仍保留上一份配置和提交账本。
     std::fs::rename(&tmp, &path).map_err(|e| format!("替换配置文件失败：{e}"))?;
     Ok(())
 }
