@@ -63,7 +63,7 @@ pub fn sync_theme(ui: &AppWin, app: &GradingApp) {
     let general = &app.db.settings.general;
     let mode = if general.follow_system_theme { 2 } else { i32::from(general.theme == Theme::Dark) };
     generated::SettingsPage::get(ui).set_color_mode(mode);
-    ui.set_theme_dark(effective_dark(general, system_app_dark()));
+    apply_color_mode(ui, general, system_app_dark());
     ui.set_theme_style(match app.db.settings.general.style_key() {
         "azure" => 1,
         "violet" => 2,
@@ -77,11 +77,21 @@ fn effective_dark(general: &GeneralSettings, system_dark: Option<bool>) -> bool 
     if general.follow_system_theme { system_dark.unwrap_or(manual) } else { manual }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
+fn titlebar_theme(dark: bool) -> slint::winit_030::winit::window::Theme {
+    use slint::winit_030::winit::window::Theme;
+    if dark { Theme::Dark } else { Theme::Light }
+}
+
 fn apply_color_mode(ui: &AppWin, general: &GeneralSettings, system_dark: Option<bool>) {
     let dark = effective_dark(general, system_dark);
     if ui.get_theme_dark() != dark {
         ui.set_theme_dark(dark);
+        #[cfg(windows)]
+        {
+            use slint::winit_030::WinitWindowAccessor;
+            ui.window().with_winit_window(|win| win.set_theme(Some(titlebar_theme(dark))));
+        }
         ui.invoke_sync_theme();
     }
 }
@@ -167,6 +177,14 @@ fn apply_taskbar_icon(ui: &AppWin, resource: u16) -> bool {
 
 /// 启动 Slint 主窗口。
 pub fn run(mut app: GradingApp) -> Result<(), slint::PlatformError> {
+    #[cfg(windows)]
+    {
+        // 创建窗口时显式指定标题栏主题，避免首帧沿用系统配色。后续变更由 apply_color_mode 统一处理。
+        let initial = titlebar_theme(effective_dark(&app.db.settings.general, system_app_dark()));
+        slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(move |attrs| attrs.with_theme(Some(initial)))
+            .select()?;
+    }
     let ui = AppWin::new()?;
     #[cfg(windows)]
     let mut current_taskbar_res: u16 = 0;

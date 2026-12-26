@@ -1,6 +1,6 @@
 [package]
 name = "starpaper"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "StarPaper · 本地优先的 AI 阅卷助手（Rust + egui 重构版）"
 license = "MIT"

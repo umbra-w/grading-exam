@@ -9,7 +9,7 @@
 | 答题卡 | 图片与 PDF、题区模板、逐份批改、人工改分、批注 PNG | `rust/src/services/sheets.rs:11`、`rust/src/services/sheets.rs:97`、`rust/src/ui_slint/pages/sheet.rs:447` |
 | 整卷 | 空白卷拦截、题号对齐、同名分卷、重跑更新原记录 | `rust/src/ui/panels/paper.rs:126`、`:190`、`:343` |
 | 阅卷任务 | 自定义任务、待评主观题补评、判分后自动保存 | `rust/src/ui_slint/pages/exam.rs:417`、`:1050`、`:1062` |
-| 浏览器 | 悬浮填分、截图质量检查、坐标回读、提交前记账 | `rust/src/ui_slint/mod.rs:200`、`rust/src/ui/panels/browser.rs:658`、`:1183`、`rust/src/services/browser.rs:820` |
+| 浏览器 | 悬浮填分、截图质量检查、坐标回读、提交前记账 | `rust/src/ui_slint/mod.rs:242`、`rust/src/ui/panels/browser.rs:658`、`:1183`、`rust/src/services/browser.rs:820` |
 | 界面 | 工作区分组、六枚导航图标、答题卡导入引导 | `rust/ui/app.slint:170`、`rust/ui/pages/sheet.slint:394` |
 
 [Gradescope 的待评导航和快捷键](https://guides.gradescope.com/hc/en-us/articles/37290703633677-Submission-navigation-and-keyboard-shortcuts)适合连续批改，桌面版采用「下一份待评」和回车保存人工分数（`rust/ui/pages/sheet.slint:247`、`:494`）。[ZipGrade 的逐题分析](https://support.zipgrade.com/hc/en-us/articles/201168729-How-do-I-get-started-with-ZipGrade)便于查找难题。选中题区可查看本题平均分与计入份数，待评项不计入平均分（`rust/src/ui_slint/pages/sheet.rs:354`）。
@@ -20,6 +20,14 @@
 - 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，781 项库测试、13 项集成测试通过，0 失败、0 忽略。双页 PDF、八个页面渲染、悬浮窗口布局、在当前任务中保留未保存的标题、人工分保留及模拟 AI 补评见 `rust/src/services/sheets.rs:208` 和 `rust/src/ui_slint/pages/sheet.rs:971`。
 - 本地 HTTP 服务和无头 Edge 覆盖重复提交拦截、确认期间分数改变、写盘失败、同主机不同端口的跨源 iframe（`rust/tests/browser_flow.rs:105`、`:275`、`:346`）。
 - 在仓库根执行 `npm.cmd run typecheck`，退出码 0。执行 `npm.cmd test`，55 个测试文件、1,223 项通过。仅修复仓库改名后本机失效的 1,554 个依赖目录链接，未升级 Electron 依赖。
+
+### 2026-12-26 · v0.3.1 Windows 标题栏
+
+窗口创建时按当前应用模式指定原生标题栏配色。用户切换主题和跟随系统时复用同一判断。任务栏图标仍按任务栏背景切换（`rust/src/ui_slint/mod.rs:75`、`:86`、`:93`、`:122`、`:183`、`:332`）。
+
+在 `rust/` 执行 `cargo test --locked --offline --no-fail-fast`，784 项库测试和 13 项集成测试通过，0 失败、0 忽略。系统深浅变化和手动覆盖的模拟测试见 `rust/src/ui_slint/mod.rs:370`。独立评审零 P0/P1。
+
+Windows 实测使用独立数据目录。系统保持深色，在设置页依次选择深色、浅色、跟随系统、浅色，再重启。通过 DWM 读取标题栏深色标记，首次启动和上述五个状态依次返回 0、1、0、1、0、0。两次关闭退出码均为 0。
 
 ### 2026-12-26 · 窗口拉伸与元素拾取
 
@@ -32,7 +40,7 @@
 
 ### 2026-12-26 · 窗口、任务栏和文件图标
 
-Windows 标题栏和 EXE 采用 A 版金色折角星猫的通用描边图。悬浮窗和侧栏跟随应用深浅色，任务栏单独读取 Windows 任务栏模式（`rust/ui/app.slint:62`、`:104`、`:145`、`rust/src/ui_slint/mod.rs:112`、`:164`）。Electron 打包前同步 Rust 发布图标，避免旧生成器覆盖星猫（`scripts/make_icon.ps1:7`）。
+Windows 标题栏和 EXE 采用 A 版金色折角星猫的通用描边图。悬浮窗和侧栏跟随应用深浅色，任务栏单独读取 Windows 任务栏模式（`rust/ui/app.slint:62`、`:104`、`:145`、`rust/src/ui_slint/mod.rs:122`、`:174`）。Electron 打包前同步 Rust 发布图标，避免旧生成器覆盖星猫（`scripts/make_icon.ps1:7`）。
 
 - 仓库根执行 `npm.cmd run icon`，金色折角、眼睛、对勾、深浅轮廓、30 帧 ICO 以及打包副本校验通过（`scripts/check_icon.ps1:47`、`:69`、`:99`）。
 - 在 `rust/` 执行 `cargo test --offline --no-fail-fast`，783 项库测试、13 项集成测试通过，0 失败、0 忽略。`cargo build --offline --release --bin starpaper` 退出码 0。独立复查零 P0/P1。
@@ -40,11 +48,11 @@ Windows 标题栏和 EXE 采用 A 版金色折角星猫的通用描边图。悬�
 
 ### 2026-12-26 · 星猫图标与跟随系统
 
-Windows 主界面左上角改用 A 版金色折角星猫。侧栏按深浅切换两份 SVG，风格仍可选靛墨、黛蓝、绛紫（`rust/ui/app.slint:145`、`rust/src/ui_slint/mod.rs:62`）。任务栏图标仍跟随 Windows 任务栏模式（`rust/src/ui_slint/mod.rs:112`）。
+Windows 主界面左上角改用 A 版金色折角星猫。侧栏按深浅切换两份 SVG，风格仍可选靛墨、黛蓝、绛紫（`rust/ui/app.slint:145`、`rust/src/ui_slint/mod.rs:62`）。任务栏图标仍跟随 Windows 任务栏模式（`rust/src/ui_slint/mod.rs:122`）。
 
-在「设置 → 外观 → 深浅」选择「跟随系统」即可启用。程序每 2 秒检查 Windows 应用模式，读取失败时使用上次手动选择的深浅。旧配置继续使用原来的手选模式（`rust/ui/pages/settings.slint:75`、`rust/src/model.rs:807`、`rust/src/ui_slint/pages/settings.rs:91`、`rust/src/ui_slint/mod.rs:77`、`:91`、`:314`）。
+在「设置 → 外观 → 深浅」选择「跟随系统」即可启用。程序每 2 秒检查 Windows 应用模式，读取失败时使用上次手动选择的深浅。旧配置继续使用原来的手选模式（`rust/ui/pages/settings.slint:75`、`rust/src/model.rs:807`、`rust/src/ui_slint/pages/settings.rs:91`、`rust/src/ui_slint/mod.rs:77`、`:99`、`:332`）。
 
-在 `rust/` 执行 `cargo test --offline --no-fail-fast`，783 项库测试、13 项集成测试通过，0 失败、0 忽略。新增测试覆盖旧配置、模拟系统深浅变化、手动覆盖、切换风格及保存后读回（`rust/src/ui_slint/mod.rs:352`）。独立复查零 P0/P1。
+在 `rust/` 执行 `cargo test --offline --no-fail-fast`，783 项库测试、13 项集成测试通过，0 失败、0 忽略。新增测试覆盖旧配置、模拟系统深浅变化、手动覆盖、切换风格及保存后读回（`rust/src/ui_slint/mod.rs:370`）。独立复查零 P0/P1。
 
 2026-12-26 实测 `cargo build --offline --release --bin starpaper` 成功。用独立数据目录将手选值设为浅色、跟随系统设为开启、风格设为绛紫。在 Windows 应用模式为深色的机器上，设置页显示深色、绛紫、跟随系统和金色折角星猫。窗口正常响应，退出码 0。未改动 Windows 设置。对发布文件执行 `Get-AuthenticodeSignature` 返回 `NotSigned`。
 
